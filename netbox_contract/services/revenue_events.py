@@ -98,6 +98,10 @@ def build_revenue_event_rows(
                 'has_amount_error': mapped_amount > line.net_amount or receipted_amount > line.net_amount,
                 'is_confirmed': is_confirmed,
                 'confirm_status': bill.confirm_status,
+                'coordination_status': getattr(bill, 'coordination_status', 'pending'),
+                'coordination_status_label': getattr(bill, 'get_coordination_status_display', lambda: '待协调/跟进中')(),
+                'expected_pay_date': getattr(bill, 'expected_pay_date', None),
+                'coordination_notes': getattr(bill, 'coordination_notes', ''),
                 'mappings': [
                     {
                         'mapping': mapping,

@@ -1,0 +1,199 @@
+{
+  "checked_receivable_lines": 39,
+  "results": [
+    {
+      "line": 29,
+      "duplicate_prevented": true,
+      "amount": "6000.00"
+    },
+    {
+      "line": 48,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 63,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 62,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 61,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 26,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 57,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 31,
+      "status": "historical_inactive"
+    },
+    {
+      "line": 30,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 60,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 35,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 36,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 32,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 33,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 34,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 45,
+      "status": "historical_inactive"
+    },
+    {
+      "line": 38,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 37,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 50,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 52,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 47,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 46,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 44,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 43,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 42,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 54,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 55,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 56,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 41,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 58,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 59,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 40,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 39,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 25,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 27,
+      "duplicate_prevented": true,
+      "amount": "30000.00"
+    },
+    {
+      "line": 49,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 51,
+      "duplicate_prevented": true,
+      "amount": "20000.00"
+    },
+    {
+      "line": 53,
+      "duplicate_prevented": true,
+      "amount": "10000.00"
+    },
+    {
+      "line": 28,
+      "duplicate_prevented": true,
+      "amount": "120000.00"
+    }
+  ],
+  "errors": []
+}

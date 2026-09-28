@@ -29,8 +29,6 @@ from netbox_contract.models import (
     RevenueInvoiceMapping,
     RevenueOrder,
     RevenueProject,
-    RevenueReceivablePlan,
-    RevenueReceivablePlanVersion,
     RevenueTriggerRecord,
     RevenueAdjustmentRecord,
     RevenueReceivableBill,
@@ -61,8 +59,6 @@ class RevenueFormLabelLocalizationTestCase(SimpleTestCase):
         RevenueContractLine,
         RevenueBillingRule,
         RevenueBillingSegment,
-        RevenueReceivablePlan,
-        RevenueReceivablePlanVersion,
         RevenueTriggerRecord,
         RevenueAdjustmentRecord,
         RevenueReceivableBill,
@@ -573,150 +569,6 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(len(workspace['invoice_groups']), 1)
         self.assertEqual(len(workspace['receipt_groups']), 1)
 
-    def test_receivable_plan_tracks_original_current_actual_and_adjustment(self):
-        plan = RevenueReceivablePlan.objects.create(
-            plan_code='PLAN-001',
-            contract=self.contract,
-            contract_line=self.contract_line,
-            billing_rule=self.billing_rule,
-            charge_item='专线月租',
-            status='effective',
-        )
-        self.receivable_line.receivable_plan = plan
-        self.receivable_line.save(update_fields=['receivable_plan'])
-        original = RevenueReceivablePlanVersion.objects.create(
-            plan=plan,
-            version_no=1,
-            trigger_type='fixed_date',
-            planned_date=date(2026, 2, 1),
-            planned_amount=Decimal('100.00'),
-            effective_from=date(2026, 1, 1),
-            is_current=False,
-        )
-        current = RevenueReceivablePlanVersion.objects.create(
-            plan=plan,
-            version_no=2,
-            trigger_type='trigger_offset',
-            trigger_event='acceptance',
-            offset_days=30,
-            planned_amount=Decimal('120.00'),
-            effective_from=date(2026, 1, 10),
-            change_reason='验收节点延期',
-            is_current=True,
-        )
-        RevenueTriggerRecord.objects.create(
-            plan=plan,
-            plan_version=current,
-            trigger_event='acceptance',
-            actual_trigger_date=date(2026, 1, 20),
-            status='confirmed',
-            source_system='REVENUE_SYS',
-        )
-        adjustment = RevenueAdjustmentRecord.objects.create(
-            plan=plan,
-            receivable_line=self.receivable_line,
-            adjustment_type='sla_deduction',
-            adjustment_date=date(2026, 2, 1),
-            amount=Decimal('-10.00'),
-            reason='SLA未达标扣款',
-            source_system='REVENUE_SYS',
-            status='confirmed',
-        )
-
-        context = views._revenue_contract_context(RequestFactory().get('/'), self.contract)
-        plan_tracks = context['revenue_contract_workspace']['plan_tracks']
-        track = plan_tracks['tracks'][0]
-
-        self.assertTrue(plan_tracks['has_plans'])
-        self.assertEqual(track['original_version'], original)
-        self.assertEqual(track['current_version'], current)
-        self.assertEqual(track['original_amount'], Decimal('100.00'))
-        self.assertEqual(track['current_amount'], Decimal('120.00'))
-        self.assertEqual(track['actual_trigger_date'], date(2026, 1, 20))
-        self.assertEqual(track['calculated_due_date'], date(2026, 2, 19))
-        self.assertEqual(track['receivable_total'], Decimal('100.00'))
-        self.assertEqual(track['confirmed_adjustment_total'], Decimal('-10.00'))
-        self.assertEqual(track['amount_variance'], Decimal('-20.00'))
-        self.assertEqual(track['adjustments'], [adjustment])
-        self.assertIn('验收节点延期', track['variance_reasons'])
-        self.assertIn('SLA未达标扣款', track['variance_reasons'])
-        self.assertEqual(context['revenue_contract_workspace']['chain_rows'][0]['adjustment_records'], [adjustment])
-
-        detail_request = RequestFactory().get('/')
-        detail_request.user = AnonymousUser()
-        plan_context = views._revenue_receivable_plan_context(detail_request, plan)
-        self.assertEqual(
-            [panel['title'] for panel in plan_context['revenue_related_panels']],
-            ['\u8ba1\u5212\u7248\u672c', '\u89e6\u53d1\u8bb0\u5f55', '\u8c03\u6574\u8bb0\u5f55', '\u5173\u8054\u5e94\u6536\u660e\u7ec6'],
-        )
-        self.assertEqual(plan_context['revenue_summary_cards'][0]['value'], Decimal('120.00'))
-        self.assertEqual(plan_context['revenue_summary_cards'][1]['value'], Decimal('100.00'))
-        self.assertEqual(plan_context['revenue_summary_cards'][2]['value'], Decimal('-10.00'))
-        version_context = views._revenue_receivable_plan_version_context(detail_request, current)
-        self.assertEqual(version_context['revenue_related_panels'][0]['count'], 1)
-        line_context = views._revenue_receivable_line_context(detail_request, self.receivable_line)
-        self.assertIn('\u8c03\u6574\u8bb0\u5f55', [panel['title'] for panel in line_context['revenue_related_panels']])
-
-    def test_plan_tracks_do_not_duplicate_unassigned_events_across_plans(self):
-        first_plan = RevenueReceivablePlan.objects.create(
-            plan_code='PLAN-FIRST',
-            contract=self.contract,
-            contract_line=self.contract_line,
-            billing_rule=self.billing_rule,
-            charge_item='主计划',
-            status='effective',
-        )
-        RevenueReceivablePlan.objects.create(
-            plan_code='PLAN-SECOND',
-            contract=self.contract,
-            contract_line=self.contract_line,
-            billing_rule=self.billing_rule,
-            charge_item='第二计划',
-            status='effective',
-        )
-
-        workspace = views._revenue_contract_context(
-            RequestFactory().get('/'), self.contract
-        )['revenue_contract_workspace']
-        tracks = workspace['plan_tracks']
-        self.assertEqual([track['receivable_total'] for track in tracks['tracks']], [Decimal('0'), Decimal('0')])
-        self.assertEqual(tracks['ambiguous_unassigned_event_count'], 1)
-
-        self.receivable_line.receivable_plan = first_plan
-        self.receivable_line.full_clean()
-        self.receivable_line.save(update_fields=['receivable_plan'])
-        workspace = views._revenue_contract_context(
-            RequestFactory().get('/'), self.contract
-        )['revenue_contract_workspace']
-        tracks_by_code = {
-            track['plan'].plan_code: track for track in workspace['plan_tracks']['tracks']
-        }
-        self.assertEqual(tracks_by_code['PLAN-FIRST']['receivable_total'], Decimal('100.00'))
-        self.assertEqual(tracks_by_code['PLAN-SECOND']['receivable_total'], Decimal('0'))
-        self.assertEqual(workspace['plan_tracks']['ambiguous_unassigned_event_count'], 0)
-    def test_trigger_offset_plan_version_rejects_a_fabricated_date(self):
-        plan = RevenueReceivablePlan.objects.create(
-            plan_code='PLAN-VALIDATION',
-            contract=self.contract,
-            contract_line=self.contract_line,
-            billing_rule=self.billing_rule,
-            charge_item='专线月租',
-            status='effective',
-        )
-        version = RevenueReceivablePlanVersion(
-            plan=plan,
-            version_no=1,
-            trigger_type='trigger_offset',
-            trigger_event='acceptance',
-            offset_days=30,
-            planned_date=date(2026, 2, 1),
-            planned_amount=Decimal('100.00'),
-            effective_from=date(2026, 1, 1),
-            is_current=True,
-        )
-
-        with self.assertRaises(ValidationError):
-            version.full_clean()
     def test_contract_context_excludes_unconfirmed_receivables_from_execution_totals(self):
         self.bill.confirm_status = 'draft'
         self.bill.save(update_fields=['confirm_status'])

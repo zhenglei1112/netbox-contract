@@ -428,8 +428,8 @@ class AccountingDimensionSerializer(NetBoxModelSerializer):
 
 from ..models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
-    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment, RevenueReceivablePlan,
-    RevenueReceivablePlanVersion, RevenueTriggerRecord, RevenueAdjustmentRecord,
+    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
+    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -438,8 +438,8 @@ from ..models import (
 
 _REVENUE_SERIALIZER_MODELS = [
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
-    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment, RevenueReceivablePlan,
-    RevenueReceivablePlanVersion, RevenueTriggerRecord, RevenueAdjustmentRecord,
+    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
+    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,

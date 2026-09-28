@@ -158,8 +158,8 @@ class AccountingDimensionFilterSet(NetBoxModelFilterSet):
 
 from .models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
-    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment, RevenueReceivablePlan,
-    RevenueReceivablePlanVersion, RevenueTriggerRecord, RevenueAdjustmentRecord,
+    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
+    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -201,7 +201,7 @@ class RevenueContractFilterSet(NetBoxModelFilterSet):
 
 _REVENUE_FILTER_MODELS = [
     RevenueContractProject, RevenueOrder, RevenueContractVersion, RevenueContractLine, RevenueBillingRule,
-    RevenueBillingSegment, RevenueReceivablePlan, RevenueReceivablePlanVersion, RevenueTriggerRecord,
+    RevenueBillingSegment, RevenueTriggerRecord,
     RevenueAdjustmentRecord, RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping,
     RevenueReceipt, RevenueReceiptAllocation, RevenueSyncLog,
@@ -243,3 +243,12 @@ class RevenueContractLineFilterSet(NetBoxModelFilterSet):
     class Meta:
         model = RevenueContractLine
         fields = ('id', 'contract', 'project', 'revenue_order', 'status')
+
+
+class RevenueBillingRuleFilterSet(NetBoxModelFilterSet):
+    contract_line_id = django_filters.NumberFilter(field_name='contract_line_id')
+    contract_version_id = django_filters.NumberFilter(field_name='contract_version_id')
+
+    class Meta:
+        model = RevenueBillingRule
+        fields = ('id', 'contract_line', 'contract_version', 'rule_type', 'status', 'is_active')

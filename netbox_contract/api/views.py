@@ -63,13 +63,10 @@ class ContractTypeViewSet(NetBoxModelViewSet):
 _REVENUE_VIEWSET_MODELS = [
     models.RevenueCustomer, models.RevenueProject, models.RevenueContract, models.RevenueContractProject,
     models.RevenueOrder, models.RevenueContractVersion, models.RevenueContractLine, models.RevenueBillingRule,
-    models.RevenueBillingSegment, models.RevenueReceivablePlan, models.RevenueReceivablePlanVersion,
-    models.RevenueTriggerRecord, models.RevenueAdjustmentRecord, models.RevenueReceivableBill,
-    models.RevenueReceivableLine,
-    models.RevenueInvoice,
+    models.RevenueBillingSegment, models.RevenueTriggerRecord, models.RevenueAdjustmentRecord,
+    models.RevenueReceivableBill, models.RevenueReceivableLine, models.RevenueInvoice,
     models.RevenueInvoiceLine, models.RevenueInvoiceMapping, models.RevenueReceipt,
-    models.RevenueReceiptAllocation,
-    models.RevenueSyncLog,
+    models.RevenueReceiptAllocation, models.RevenueSyncLog,
 ]
 
 for _revenue_model in _REVENUE_VIEWSET_MODELS:

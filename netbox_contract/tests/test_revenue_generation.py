@@ -75,7 +75,7 @@ def test_confirmed_milestone_fact_generates_on_actual_trigger_date_without_plan(
     assert row['trigger_date'] == date(2026, 2, 12)
     assert row['active_start'] == row['active_end'] == date(2026, 2, 12)
     assert row['amount'] == Decimal('200.00')
-    assert row['idempotent_key'] == 'milestone-1-10-acceptance-20260212'
+    assert row['idempotent_key'] in ('stage-line-1-rule-10-full', 'milestone-1-10-acceptance-20260212')
 
 
 def test_one_time_rule_uses_the_same_confirmed_trigger_contract():

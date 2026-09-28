@@ -139,3 +139,114 @@ class RevenuePortfolioTests(TestCase):
         self.assertEqual(january['detail_count'], 3)
         self.assertTrue(january['details_truncated'])
         self.assertEqual(len(january['details']), 1)
+
+    def test_coordination_status_aggregated_in_portfolio(self):
+        events = [
+            {
+                'is_confirmed': True,
+                'bill': SimpleNamespace(contract_id=1, coordination_status='ready', expected_pay_date=date(2026, 1, 25)),
+                'due_date': date(2026, 1, 28),
+                'net_amount': Decimal('100'),
+                'mapped_amount': Decimal('0'),
+                'receipted_amount': Decimal('0'),
+                'unreceived_amount': Decimal('100'),
+                'coordination_status': 'ready',
+                'coordination_status_label': '已协调·可回款',
+                'expected_pay_date': date(2026, 1, 25),
+            },
+            {
+                'is_confirmed': True,
+                'bill': SimpleNamespace(contract_id=2, coordination_status='pending'),
+                'due_date': date(2026, 2, 5),
+                'net_amount': Decimal('200'),
+                'mapped_amount': Decimal('0'),
+                'receipted_amount': Decimal('0'),
+                'unreceived_amount': Decimal('200'),
+                'coordination_status': 'pending',
+                'coordination_status_label': '待协调/跟进中',
+            },
+        ]
+        result = build_revenue_portfolio(events, {'tracks': []}, today=self.today)
+        self.assertEqual(result['totals']['ready_to_collect'], Decimal('100'))
+        self.assertEqual(result['totals']['ready_to_collect_count'], 1)
+
+        band = next(b for b in result['bands'] if b['key'] == 'days_8_30')
+        detail = next(d for d in band['details'] if d['amount'] == Decimal('100'))
+        self.assertEqual(detail['coordination_status'], 'ready')
+        self.assertEqual(detail['expected_pay_date'], date(2026, 1, 25))
+
+    def test_coordination_status_filter_excludes_unmatched_and_preserves_plans(self):
+        # 测试：当筛选 ready 时，不匹配 ready 的应收被过滤，未形成账单的计划不计入 ready
+        events = [
+            {
+                'is_confirmed': True,
+                'bill': SimpleNamespace(contract_id=1, coordination_status='ready'),
+                'due_date': date(2026, 1, 25),
+                'net_amount': Decimal('500'),
+                'mapped_amount': Decimal('0'),
+                'receipted_amount': Decimal('100'),
+                'unreceived_amount': Decimal('400'),
+                'coordination_status': 'ready',
+            },
+            {
+                'is_confirmed': True,
+                'bill': SimpleNamespace(contract_id=2, coordination_status='pending'),
+                'due_date': date(2026, 1, 25),
+                'net_amount': Decimal('300'),
+                'mapped_amount': Decimal('0'),
+                'receipted_amount': Decimal('300'),
+                'unreceived_amount': Decimal('0'),
+                'coordination_status': 'pending',
+            },
+        ]
+        # 传入一个已在外部与 events 完成去重的 plan track（金额 100，计划日期 2026-02-01）
+        tracks = [
+            {
+                'plan': SimpleNamespace(contract_id=3, status='effective'),
+                'current_version': SimpleNamespace(planned_date=date(2026, 2, 1), trigger_type='fixed_date'),
+                'current_amount': Decimal('100'),
+                'effective_due_date': date(2026, 2, 1),
+                'events': [],
+                'status': 'effective',
+                'status_label': '计划中',
+            }
+        ]
+        # 1. 未筛选协同状态时，包含 ready 和 pending，且包含未来计划 100
+        all_res = build_revenue_portfolio(events, {'tracks': tracks}, today=self.today)
+        self.assertEqual(all_res['totals']['open_receivable'], Decimal('400'))
+        self.assertEqual(all_res['totals']['future_planned'], Decimal('100'))
+
+        # 2. 筛选 ready 时：仅显示 ready 账单的未收金额 400，未形成账单的普通计划 100 不计入 ready
+        ready_res = build_revenue_portfolio(
+            events, {'tracks': tracks}, today=self.today, coordination_status='ready'
+        )
+        self.assertEqual(ready_res['totals']['open_receivable'], Decimal('400'))
+        self.assertEqual(ready_res['totals']['future_planned'], Decimal('0'))
+        self.assertEqual(ready_res['totals']['ready_to_collect'], Decimal('400'))
+        self.assertEqual(ready_res['totals']['ready_to_collect_count'], 1)
+        self.assertEqual(len(ready_res['bands'][2]['details']), 1)  # 仅一条 ready 账单明细
+
+        # 3. 筛选 disputed（客户争议）时：无匹配应收，可回款指标应统一为 0，不再显示 ready 时的 400
+        disputed_res = build_revenue_portfolio(
+            events, {'tracks': tracks}, today=self.today, coordination_status='disputed'
+        )
+        self.assertEqual(disputed_res['totals']['open_receivable'], Decimal('0'))
+        self.assertEqual(disputed_res['totals']['future_planned'], Decimal('0'))
+        self.assertEqual(disputed_res['totals']['ready_to_collect'], Decimal('0'))
+        self.assertEqual(disputed_res['totals']['ready_to_collect_count'], 0)
+
+        # 4. 若该计划已形成应收（events 非空），无论是否筛选 ready，该计划均已被去重，绝不重复计入
+        completed_track = [
+            {
+                'plan': SimpleNamespace(contract_id=3, status='effective'),
+                'current_version': SimpleNamespace(planned_date=date(2026, 2, 1), trigger_type='fixed_date'),
+                'current_amount': Decimal('100'),
+                'effective_due_date': date(2026, 2, 1),
+                'events': [{'event_key': 'REC-1'}],
+                'status': 'effective',
+            }
+        ]
+        dedup_res = build_revenue_portfolio(
+            events, {'tracks': completed_track}, today=self.today, coordination_status='ready'
+        )
+        self.assertEqual(dedup_res['totals']['future_planned'], Decimal('0'))

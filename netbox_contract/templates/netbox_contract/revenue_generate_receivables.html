@@ -48,6 +48,8 @@
                 <th>&#35745;&#36153;&#35268;&#21017;</th>
                 <th>&#35745;&#36153;&#21608;&#26399;</th>
                 <th>&#26377;&#25928;&#35745;&#36153;&#21306;&#38388;</th>
+                <th>应收日期</th>
+                <th>到期日期</th>
                 <th class="text-end">&#37329;&#39069;</th>
                 <th>&#35828;&#26126;</th>
               </tr>
@@ -66,12 +68,14 @@
                 <td>{{ row.rule }}</td>
                 <td>{{ row.period_label }}</td>
                 <td>{{ row.active_label }}</td>
+                <td>{{ row.receivable_date|date:"Y-m-d"|default:"-" }}</td>
+                <td>{{ row.due_date|date:"Y-m-d"|default:"-" }}</td>
                 <td class="text-end">{{ row.amount }}</td>
                 <td>{{ row.reason }}</td>
               </tr>
               {% empty %}
               <tr>
-                <td colspan="7" class="text-muted text-center">&#26410;&#25214;&#21040;&#21487;&#29983;&#25104;&#30340;&#35745;&#36153;&#35268;&#21017;&#12290;</td>
+                <td colspan="9" class="text-muted text-center">&#26410;&#25214;&#21040;&#21487;&#29983;&#25104;&#30340;&#35745;&#36153;&#35268;&#21017;&#12290;</td>
               </tr>
               {% endfor %}
             </tbody>

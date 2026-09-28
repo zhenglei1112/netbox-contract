@@ -763,8 +763,8 @@ class AccountingDimensionBulkEditForm(NetBoxModelBulkEditForm):
 
 from .models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
-    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment, RevenueReceivablePlan,
-    RevenueReceivablePlanVersion, RevenueTriggerRecord, RevenueAdjustmentRecord,
+    RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
+    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -819,31 +819,26 @@ _REVENUE_FORM_FIELDS = {
     ),
     RevenueBillingRule: (
         'contract_line', 'contract_version', 'rule_type', 'trigger_event',
-        'trigger_offset_days', 'billing_cycle', 'billing_direction',
-        'bill_generation_day', 'proration_rule', 'rounding_precision',
+        'trigger_offset_days', 'stage_amount_mode', 'fixed_amount',
+        'milestone_percentage', 'total_cap_amount', 'unit_price', 'quantity',
+        'valid_from', 'valid_to', 'billing_cycle', 'billing_direction',
+        'billing_month_offset', 'bill_generation_day', 'is_month_end',
+        'payment_term_days', 'proration_rule', 'rounding_precision',
         'is_active', 'status', 'tags',
     ),
     RevenueBillingSegment: (
-        'contract_line', 'billing_rule', 'segment_start', 'segment_end',
+        'contract_line', 'billing_rule', 'receivable_line', 'segment_start', 'segment_end',
         'unit_price', 'quantity', 'amount', 'change_trigger',
         'billing_rule_snapshot', 'tags',
     ),
-    RevenueReceivablePlan: (
-        'plan_code', 'contract', 'contract_line', 'billing_rule',
-        'charge_item', 'order_id', 'status', 'tags',
-    ),
-    RevenueReceivablePlanVersion: (
-        'plan', 'version_no', 'trigger_type', 'trigger_event', 'offset_days',
-        'planned_date', 'planned_amount', 'effective_from', 'change_reason',
-        'is_current', 'tags',
-    ),
     RevenueTriggerRecord: (
-        'plan', 'billing_rule', 'plan_version', 'trigger_event',
-        'actual_trigger_date', 'status', 'source_system', 'external_id',
+        'contract_line', 'billing_rule', 'event_code', 'trigger_event',
+        'expected_trigger_date', 'actual_trigger_date', 'event_amount',
+        'event_percentage', 'status', 'source_system', 'external_id',
         'notes', 'tags',
     ),
     RevenueAdjustmentRecord: (
-        'plan', 'receivable_line', 'adjustment_type', 'adjustment_date',
+        'receivable_line', 'adjustment_type', 'adjustment_date',
         'amount', 'reason', 'source_system', 'external_id', 'status', 'tags',
     ),
     RevenueReceivableBill: (
@@ -851,10 +846,12 @@ _REVENUE_FORM_FIELDS = {
         'receivable_date', 'due_date', 'amount', 'adjusted_amount',
         'net_amount', 'invoiced_amount', 'receipted_amount', 'confirm_status',
         'invoice_status', 'receipt_status', 'ageing_status', 'risk_status',
+        'coordination_status', 'expected_pay_date', 'coordination_notes',
         'tags',
     ),
     RevenueReceivableLine: (
-        'bill', 'contract_line', 'billing_rule', 'receivable_plan',
+        'bill', 'contract_line', 'billing_rule', 'trigger_record',
+        'status', 'canonical_period',
         'start_date', 'end_date', 'receivable_date', 'due_date', 'amount',
         'adjusted_amount', 'net_amount', 'risk_status', 'idempotent_key',
         'tags',
@@ -910,6 +907,32 @@ for _revenue_model in _REVENUE_FORM_MODELS:
     )
 
 
+class RevenueContractVersionForm(RevenueModelForm):
+    contract = DynamicModelChoiceField(
+        queryset=RevenueContract.objects.all(),
+        label='合同',
+    )
+
+    class Meta:
+        model = RevenueContractVersion
+        fields = _REVENUE_FORM_FIELDS[RevenueContractVersion]
+
+
+class RevenueContractProjectForm(RevenueModelForm):
+    contract = DynamicModelChoiceField(
+        queryset=RevenueContract.objects.all(),
+        label='合同',
+    )
+    project = DynamicModelChoiceField(
+        queryset=RevenueProject.objects.all(),
+        label='项目',
+    )
+
+    class Meta:
+        model = RevenueContractProject
+        fields = _REVENUE_FORM_FIELDS[RevenueContractProject]
+
+
 class RevenueOrderForm(RevenueModelForm):
     contract = DynamicModelChoiceField(
         queryset=RevenueContract.objects.all(),
@@ -955,6 +978,62 @@ class RevenueContractLineForm(RevenueModelForm):
     class Meta:
         model = RevenueContractLine
         fields = _REVENUE_FORM_FIELDS[RevenueContractLine]
+
+
+class RevenueBillingRuleForm(RevenueModelForm):
+    contract_line = DynamicModelChoiceField(
+        queryset=RevenueContractLine.objects.all(),
+        label='合同项',
+    )
+    contract_version = DynamicModelChoiceField(
+        queryset=RevenueContractVersion.objects.all(),
+        label='合同版本',
+        required=False,
+    )
+
+    class Meta:
+        model = RevenueBillingRule
+        fields = _REVENUE_FORM_FIELDS[RevenueBillingRule]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # 允许从 GET 参数中基于 contract_line 自动反推 contract_version
+        initial_line = self.initial.get('contract_line')
+        if initial_line and not self.initial.get('contract_version'):
+            try:
+                line_obj = (
+                    initial_line
+                    if isinstance(initial_line, RevenueContractLine)
+                    else RevenueContractLine.objects.filter(pk=initial_line).first()
+                )
+                if line_obj and line_obj.contract_version_id:
+                    self.initial['contract_version'] = line_obj.contract_version_id
+            except Exception:
+                pass
+
+    def clean(self):
+        cleaned_data = super().clean()
+        contract_line = cleaned_data.get('contract_line')
+        contract_version = cleaned_data.get('contract_version')
+        if contract_line and not contract_version:
+            cleaned_data['contract_version'] = contract_line.contract_version
+        return cleaned_data
+
+
+class RevenueTriggerRecordForm(RevenueModelForm):
+    contract_line = DynamicModelChoiceField(
+        queryset=RevenueContractLine.objects.all(),
+        label='合同项',
+    )
+    billing_rule = DynamicModelChoiceField(
+        queryset=RevenueBillingRule.objects.all(),
+        query_params={'contract_line_id': '$contract_line'},
+        label='计费规则',
+    )
+
+    class Meta:
+        model = RevenueTriggerRecord
+        fields = _REVENUE_FORM_FIELDS[RevenueTriggerRecord]
 
 class RevenueReceivableGenerationForm(forms.Form):
     billing_period = forms.CharField(

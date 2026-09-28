@@ -1,0 +1,40 @@
+{% load humanize %}
+<div class="card mb-3">
+  <div class="card-header"><div>
+    <h3 class="card-title mb-0">{% if revenue_fiscal.all_periods %}全部期间{% else %}{{ revenue_fiscal.selected }} 财年 1～12 月{% endif %}实际发生额</h3>
+    <div class="rev-portfolio-subtle">新增按应收日期，回款按到账日期（含收回往年款项），调整按生效日期。两条色带独立比较，不相加；未来月份不填预测金额。点击月份查看发生明细。</div>
+  </div></div>
+  <div class="table-responsive">
+    <table class="table table-hover mb-0">
+      <thead><tr><th>月份</th><th style="min-width:160px">新增 / 回款</th><th class="text-end">新增应收</th><th class="text-end">应收调整</th><th class="text-end">实际回款</th><th class="text-end">月末未收余额</th></tr></thead>
+      <tbody>{% for month in revenue_fiscal.months %}
+        <tr{% if month.is_active %} class="table-active"{% endif %}>
+          <td><a href="?{{ month.query_string }}#fiscal-month-details">{{ month.label }}</a>{% if month.future %}<div class="rev-portfolio-subtle">尚未发生</div>{% endif %}</td>
+          <td>{% if not month.future %}
+            <div class="rev-month-track mb-1" style="height:8px" title="新增 {{ month.additions|floatformat:2 }}"><div style="height:100%;background:#2563eb;width:{{ month.additions_percent|floatformat:'2u' }}%"></div></div>
+            <div class="rev-month-track" style="height:8px" title="回款 {{ month.receipts|floatformat:2 }}"><div style="height:100%;background:#16a34a;width:{{ month.receipts_percent|floatformat:'2u' }}%"></div></div>
+          {% endif %}</td>
+          <td class="text-end">{% if month.future %}—{% else %}{{ month.additions|floatformat:2|intcomma }}{% endif %}</td>
+          <td class="text-end">{% if month.future %}—{% else %}{{ month.adjustments|floatformat:2|intcomma }}{% endif %}</td>
+          <td class="text-end">{% if month.future %}—{% else %}{{ month.receipts|floatformat:2|intcomma }}{% endif %}</td>
+          <td class="text-end">{% if month.future %}—{% else %}{{ month.closing|floatformat:2|intcomma }}{% endif %}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="card-footer text-muted">蓝色：新增应收 · 绿色：实际回款。当前月份余额截至 {{ revenue_fiscal.cutoff|date:"Y-m-d" }}；历史余额按当前有效记录重算。</div>
+</div>
+{% if revenue_fiscal.selected_month %}
+<div class="card mb-3" id="fiscal-month-details">
+  <div class="card-header d-flex justify-content-between"><div><h3 class="card-title mb-0">{{ revenue_fiscal.selected_month.label }}发生明细</h3><div class="rev-portfolio-subtle">共 {{ revenue_fiscal.selected_month.detail_count }} 项，最多显示 200 项，导出包含全部记录</div></div><a class="btn btn-sm btn-outline-primary" href="?{{ revenue_fiscal.selected_month.export_query_string }}">导出该月</a></div>
+  <div class="table-responsive"><table class="table mb-0"><thead><tr><th>合同</th><th>应收来源</th><th>业务日期</th><th>类型</th><th class="text-end">金额</th></tr></thead>
+    <tbody>{% for item in revenue_fiscal.selected_month.details %}<tr><td>{{ item.contract|default:"—" }}</td><td>{% if item.source_url %}<a href="{{ item.source_url }}">{{ item.source }}</a>{% else %}{{ item.source|default:"—" }}{% endif %}</td><td>{{ item.date|date:"Y-m-d" }}</td><td>{{ item.kind_label }}</td><td class="text-end">{{ item.amount|floatformat:2|intcomma }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center text-muted">该月截至统计日暂无实际发生记录</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>
+{% endif %}
+<div class="card mb-3">
+  <div class="card-header d-flex justify-content-between"><div><h3 class="card-title mb-0">截至 {{ revenue_fiscal.cutoff|date:"Y-m-d" }} 未收明细</h3><div class="rev-portfolio-subtle">包含往年结转，共 {{ revenue_fiscal.closing_count }} 项。最多显示 200 项，导出包含全部记录。</div></div><a class="btn btn-sm btn-outline-primary" href="?{{ revenue_fiscal.export_query }}">导出期末未收</a></div>
+  <div class="table-responsive"><table class="table mb-0"><thead><tr><th>合同</th><th>应收来源</th><th>应收日期</th><th>到期日期</th><th class="text-end">期末未收</th><th class="text-end">其中逾期</th></tr></thead>
+    <tbody>{% for item in revenue_fiscal.closing_details %}<tr><td>{{ item.contract|default:"—" }}</td><td>{% if item.source_url %}<a href="{{ item.source_url }}">{{ item.source }}</a>{% else %}{{ item.source|default:"—" }}{% endif %}</td><td>{{ item.receivable_date|date:"Y-m-d" }}</td><td>{{ item.due_date|date:"Y-m-d"|default:"—" }}</td><td class="text-end">{{ item.closing|floatformat:2|intcomma }}</td><td class="text-end text-danger">{{ item.overdue|floatformat:2|intcomma }}</td></tr>{% empty %}<tr><td colspan="6" class="text-center text-muted">截至统计日无未收余额</td></tr>{% endfor %}</tbody>
+  </table></div>
+</div>

@@ -21,8 +21,7 @@ from utilities.views import ObjectPermissionRequiredMixin, register_model_view
 
 from . import filtersets, forms, models as plugin_models, tables
 from .services.revenue_events import build_revenue_event_rows, summarize_revenue_events
-from .services.revenue_generation import build_receivable_generation_preview
-from .services.revenue_plans import build_receivable_plan_tracks
+from .services.revenue_generation import build_receivable_generation_preview, calculate_receivable_batches
 from .services.revenue_timeline import build_revenue_timeline
 from .services.revenue_view_filters import (
     build_timeline_view_profile,
@@ -32,6 +31,7 @@ from .services.revenue_view_filters import (
     filter_stage_timeline,
 )
 from .services.revenue_portfolio import build_revenue_portfolio
+from .services.revenue_fiscal import build_fiscal_summary
 from .services.revenue_views import build_mixed_lanes, build_order_lanes, build_periodic_matrix
 from .models import (
     AccountingDimension,
@@ -967,24 +967,29 @@ def preview_receivables_for_contract(contract, billing_period):
     )
     trigger_records = list(
         plugin_models.RevenueTriggerRecord.objects.filter(
-            Q(billing_rule__contract_line__contract=contract) | Q(plan__contract=contract),
+            contract_line__contract=contract,
         )
-        .select_related('billing_rule', 'plan__billing_rule')
+        .select_related('billing_rule', 'contract_line')
         .distinct()
     )
     trigger_facts = [
         {
-            'billing_rule_id': record.billing_rule_id
-            or getattr(record.plan, 'billing_rule_id', None),
+            'billing_rule_id': record.billing_rule_id,
             'trigger_event': record.trigger_event,
             'actual_trigger_date': record.actual_trigger_date,
+            'expected_trigger_date': record.expected_trigger_date,
             'status': record.status,
             'source_id': record.external_id or str(record.pk),
+            'event_code': record.event_code,
+            'event_amount': record.event_amount,
+            'event_percentage': record.event_percentage,
+            'pk': record.pk,
         }
         for record in trigger_records
     ]
     existing_keys = plugin_models.RevenueReceivableLine.objects.filter(
         bill__contract=contract,
+        status='active',
     ).values_list('idempotent_key', flat=True)
     preview = build_receivable_generation_preview(
         contract_lines,
@@ -1005,106 +1010,165 @@ def preview_receivables_for_contract(contract, billing_period):
     return preview
 
 def generate_receivables_for_contract(contract, billing_period, confirm_status='draft'):
-    preview = preview_receivables_for_contract(contract, billing_period)
-    _period_start, default_period_end = _period_bounds(billing_period)
-    ready_dates = [
-        row['receivable_date']
-        for row in preview['rows']
-        if row['will_create'] and row.get('receivable_date')
-    ]
-    bill_receivable_date = min(ready_dates) if ready_dates else default_period_end
-    if preview['create_count'] == 0:
-        existing_bill = plugin_models.RevenueReceivableBill.objects.filter(
-            contract=contract,
-            billing_period=billing_period,
-        ).first()
-        return {
-            'bill': existing_bill,
-            'created_lines': 0,
-            'skipped_lines': len(preview['rows']),
-            'preview': preview,
-        }
-
     with transaction.atomic():
-        bill, _created = plugin_models.RevenueReceivableBill.objects.get_or_create(
-            bill_code=f'{contract.contract_code}-{billing_period}',
-            defaults={
-                'customer': contract.customer,
-                'contract': contract,
-                'project': contract.projects.first(),
-                'billing_period': billing_period,
-                'receivable_date': bill_receivable_date,
-                'due_date': bill_receivable_date + timedelta(days=30),
-                'amount': Decimal('0'),
-                'adjusted_amount': Decimal('0'),
-                'net_amount': Decimal('0'),
-                'confirm_status': confirm_status,
-                'invoice_status': 'uninvoiced',
-                'receipt_status': 'unpaid',
-                'ageing_status': 'not_due',
-                'risk_status': 'normal',
-            },
-        )
+        # 1. 严格锁协议：先锁定合同行级记录
+        locked_contract = plugin_models.RevenueContract.objects.select_for_update().get(pk=contract.pk)
+        preview = preview_receivables_for_contract(locked_contract, billing_period)
+        billable_rows = [row for row in preview['rows'] if row['will_create']]
 
-        created_lines = 0
-        for row in preview['rows']:
-            if not row['will_create']:
-                continue
-            segment = plugin_models.RevenueBillingSegment.objects.create(
-                contract_line=row['contract_line'],
-                billing_rule=row['rule'],
-                segment_start=row['active_start'],
-                segment_end=row['active_end'],
-                unit_price=row['contract_line'].unit_price,
-                quantity=row['contract_line'].quantity,
-                amount=row['amount'],
-                change_trigger='normal',
-                billing_rule_snapshot={
-                    'rule_type': row['rule'].rule_type,
-                    'billing_cycle': row['rule'].billing_cycle,
-                    'billing_direction': row['rule'].billing_direction,
-                    'proration_rule': row['rule'].proration_rule,
-                    'rounding_precision': row['rule'].rounding_precision,
-                    'trigger_event': row['rule'].trigger_event,
-                    'trigger_offset_days': row['rule'].trigger_offset_days,
-                },
-            )
-            plugin_models.RevenueReceivableLine.objects.create(
-                bill=bill,
-                contract_line=row['contract_line'],
-                billing_rule=row['rule'],
-                start_date=segment.segment_start,
-                end_date=segment.segment_end,
-                receivable_date=row['receivable_date'],
-                due_date=row['receivable_date'] + timedelta(days=30),
-                amount=row['amount'],
-                adjusted_amount=Decimal('0'),
-                net_amount=row['amount'],
-                risk_status='normal',
-                idempotent_key=row['idempotent_key'],
-            )
-            created_lines += 1
+        if not billable_rows:
+            existing_bill = plugin_models.RevenueReceivableBill.objects.filter(
+                contract=locked_contract,
+                billing_period=billing_period,
+            ).first()
+            return {
+                'bill': existing_bill,
+                'bills': [existing_bill] if existing_bill else [],
+                'created_lines': 0,
+                'skipped_lines': len(preview['rows']),
+                'preview': preview,
+            }
 
-        lines = bill.lines.all()
-        bill.amount = sum((line.amount for line in lines), Decimal('0'))
-        bill.adjusted_amount = sum((line.adjusted_amount for line in lines), Decimal('0'))
-        bill.net_amount = sum((line.net_amount for line in lines), Decimal('0'))
-        line_receivable_dates = [line.receivable_date for line in lines if line.receivable_date]
-        line_due_dates = [line.due_date for line in lines if line.due_date]
-        if line_receivable_dates:
-            bill.receivable_date = min(line_receivable_dates)
-        if line_due_dates:
-            bill.due_date = min(line_due_dates)
-        bill.confirm_status = confirm_status
-        bill.save(update_fields=[
-            'amount', 'adjusted_amount', 'net_amount', 'receivable_date', 'due_date',
-            'confirm_status',
-        ])
+        # 2. 拆单分组：按 (receivable_date, due_date) 分组
+        groups = {}
+        for row in billable_rows:
+            rec_date = row.get('receivable_date')
+            due_date = row.get('due_date')
+            groups.setdefault((rec_date, due_date), []).append(row)
 
+        created_lines_count = 0
+        target_bills = []
+
+        for (rec_date, due_date), rows in groups.items():
+            # 查找同账期、同出账日、同到期日且处于 draft 状态的账单供追加
+            draft_bill = plugin_models.RevenueReceivableBill.objects.select_for_update().filter(
+                contract=locked_contract,
+                billing_period=billing_period,
+                receivable_date=rec_date,
+                due_date=due_date,
+                confirm_status='draft',
+            ).first()
+
+            if draft_bill:
+                bill = draft_bill
+            else:
+                rec_str = rec_date.strftime('%Y%m%d') if rec_date else 'nodate'
+                due_str = due_date.strftime('%Y%m%d') if due_date else 'nodate'
+                code_prefix = f"{locked_contract.contract_code}-{billing_period}-{rec_str}-{due_str}"
+                existing_seqs = plugin_models.RevenueReceivableBill.objects.filter(
+                    contract=locked_contract,
+                    bill_code__startswith=code_prefix,
+                ).count()
+                bill_code = f"{code_prefix}-{existing_seqs + 1:02d}"
+
+                bill = plugin_models.RevenueReceivableBill.objects.create(
+                    bill_code=bill_code,
+                    customer=locked_contract.customer,
+                    contract=locked_contract,
+                    project=locked_contract.projects.first(),
+                    billing_period=billing_period,
+                    receivable_date=rec_date,
+                    due_date=due_date,
+                    amount=Decimal('0'),
+                    adjusted_amount=Decimal('0'),
+                    net_amount=Decimal('0'),
+                    confirm_status=confirm_status,
+                    invoice_status='uninvoiced',
+                    receipt_status='unpaid',
+                    ageing_status='not_due',
+                    risk_status='normal',
+                )
+
+            for row in rows:
+                batch = row.get('batch')
+                trig_record = None
+                if batch and batch.trigger_record:
+                    trig_record = batch.trigger_record
+                elif row.get('trigger_fact'):
+                    tf = row.get('trigger_fact')
+                    trig_record = getattr(tf, 'record', tf if isinstance(tf, plugin_models.RevenueTriggerRecord) else None)
+
+                canon_period = getattr(batch, 'canonical_period', '') or billing_period
+                calc_basis = getattr(batch, 'calculation_basis', {})
+
+                line = plugin_models.RevenueReceivableLine.objects.create(
+                    bill=bill,
+                    contract_line=row['contract_line'],
+                    billing_rule=row['rule'],
+                    trigger_record=trig_record,
+                    canonical_period=canon_period,
+                    start_date=row['active_start'],
+                    end_date=row['active_end'],
+                    receivable_date=rec_date,
+                    due_date=due_date,
+                    amount=row['amount'],
+                    adjusted_amount=Decimal('0'),
+                    net_amount=row['amount'],
+                    status='active',
+                    risk_status='normal',
+                    idempotent_key=row['idempotent_key'],
+                    calculation_snapshot=calc_basis,
+                )
+                created_lines_count += 1
+
+                # 创建计费分段 RevenueBillingSegment 并关联 receivable_line
+                segs = getattr(batch, 'segments_data', [])
+                if segs:
+                    for s in segs:
+                        plugin_models.RevenueBillingSegment.objects.create(
+                            contract_line=row['contract_line'],
+                            billing_rule=s.get('rule') or row['rule'],
+                            receivable_line=line,
+                            segment_start=s['start'],
+                            segment_end=s['end'],
+                            unit_price=s['unit_price'],
+                            quantity=s['quantity'],
+                            amount=s['amount'],
+                            change_trigger='normal',
+                            billing_rule_snapshot={
+                                'rule_type': (s.get('rule') or row['rule']).rule_type,
+                                'days': s.get('days'),
+                                'total_days': s.get('total_days'),
+                            },
+                        )
+                else:
+                    plugin_models.RevenueBillingSegment.objects.create(
+                        contract_line=row['contract_line'],
+                        billing_rule=row['rule'],
+                        receivable_line=line,
+                        segment_start=row['active_start'],
+                        segment_end=row['active_end'],
+                        unit_price=row['contract_line'].unit_price,
+                        quantity=row['contract_line'].quantity,
+                        amount=row['amount'],
+                        change_trigger='normal',
+                        billing_rule_snapshot={
+                            'rule_type': row['rule'].rule_type,
+                            'billing_cycle': row['rule'].billing_cycle,
+                            'billing_direction': row['rule'].billing_direction,
+                            'proration_rule': row['rule'].proration_rule,
+                            'rounding_precision': row['rule'].rounding_precision,
+                            'trigger_event': row['rule'].trigger_event,
+                            'trigger_offset_days': row['rule'].trigger_offset_days,
+                        },
+                    )
+
+            # 汇总账单金额与日期
+            active_lines = bill.lines.filter(status='active')
+            bill.amount = sum((l.amount for l in active_lines), Decimal('0'))
+            bill.adjusted_amount = sum((l.adjusted_amount for l in active_lines), Decimal('0'))
+            bill.net_amount = sum((l.net_amount for l in active_lines), Decimal('0'))
+            if confirm_status == 'confirmed':
+                bill.confirm_status = 'confirmed'
+            bill.save(update_fields=['amount', 'adjusted_amount', 'net_amount', 'confirm_status'])
+            target_bills.append(bill)
+
+    primary_bill = target_bills[0] if target_bills else None
     return {
-        'bill': bill,
-        'created_lines': created_lines,
-        'skipped_lines': len(preview['rows']) - created_lines,
+        'bill': primary_bill,
+        'bills': target_bills,
+        'created_lines': created_lines_count,
+        'skipped_lines': len(preview['rows']) - created_lines_count,
         'preview': preview,
     }
 
@@ -1384,7 +1448,7 @@ def _build_revenue_contract_timeline(
     rows_by_contract_line = {}
     triggers_by_rule = {}
     for record in trigger_records:
-        rule_id = record.billing_rule_id or getattr(record.plan, 'billing_rule_id', None)
+        rule_id = record.billing_rule_id
         if rule_id and record.status == 'confirmed':
             triggers_by_rule.setdefault(rule_id, []).append(record)
     for row in chain_rows:
@@ -1530,29 +1594,18 @@ def _build_revenue_contract_workspace(instance):
     billing_rules = list(plugin_models.RevenueBillingRule.objects.filter(contract_line__contract=instance).select_related('contract_line', 'contract_version'))
     billing_segments = list(plugin_models.RevenueBillingSegment.objects.filter(contract_line__contract=instance).select_related('contract_line', 'billing_rule'))
     versions = list(instance.versions.all().order_by('-start_date', 'version_code'))
+    effective_version = next((v for v in versions if v.status == 'effective'), None)
     projects = list(instance.contract_projects.select_related('project'))
     revenue_orders = list(instance.orders.select_related('project').order_by('project__name', 'order_code'))
-    receivable_plans = list(
-        instance.receivable_plans.select_related('contract_line', 'billing_rule').order_by('plan_code')
-    )
-    plan_versions = list(
-        plugin_models.RevenueReceivablePlanVersion.objects.filter(plan__contract=instance)
-        .select_related('plan')
-        .order_by('plan', 'version_no')
-    )
     trigger_records = list(
-        plugin_models.RevenueTriggerRecord.objects.filter(
-            Q(billing_rule__contract_line__contract=instance) | Q(plan__contract=instance),
-        )
-        .select_related('billing_rule', 'billing_rule__contract_line', 'plan', 'plan_version')
+        plugin_models.RevenueTriggerRecord.objects.filter(contract_line__contract=instance)
+        .select_related('contract_line', 'billing_rule')
         .distinct()
         .order_by('actual_trigger_date', 'pk')
     )
     adjustment_records = list(
-        plugin_models.RevenueAdjustmentRecord.objects.filter(
-            Q(plan__contract=instance) | Q(receivable_line__bill__contract=instance)
-        )
-        .select_related('plan', 'receivable_line', 'receivable_line__bill')
+        plugin_models.RevenueAdjustmentRecord.objects.filter(receivable_line__bill__contract=instance)
+        .select_related('receivable_line', 'receivable_line__bill')
         .distinct()
         .order_by('adjustment_date', 'pk')
     )
@@ -1594,14 +1647,23 @@ def _build_revenue_contract_workspace(instance):
             adjustments_by_line.setdefault(adjustment.receivable_line_id, []).append(adjustment)
     for row in chain_rows:
         row['adjustment_records'] = adjustments_by_line.get(row['line'].pk, [])
-    plan_tracks = build_receivable_plan_tracks(
-        receivable_plans,
-        plan_versions,
-        trigger_records,
-        adjustment_records,
-        event_summary['confirmed_rows'],
-        url_for=_url_for,
+
+    forecast_batches = calculate_receivable_batches(
+        contract_lines,
+        billing_rules,
+        trigger_records=trigger_records,
+        existing_lines=receivable_lines,
     )
+    future_batches = [b for b in forecast_batches if b.is_future or b.status == 'untriggered']
+    billable_batches = [b for b in forecast_batches if b.is_billable]
+    plan_tracks = {
+        'tracks': [],
+        'totals': {
+            'variance_count': 0,
+            'forecast_count': len(forecast_batches),
+            'forecast_amount': sum((b.amount for b in future_batches), Decimal('0')),
+        }
+    }
     receivable_total = event_summary['receivable_total']
     invoiced_total = event_summary['invoiced_total']
     receipt_total = event_summary['receipt_total']
@@ -1787,13 +1849,14 @@ def _build_revenue_contract_workspace(instance):
             'receivable_rate': _money_percent(receivable_total, contract_amount),
             'project_count': len(projects),
             'version_count': len(versions),
+            'effective_version': effective_version,
             'contract_line_count': len(contract_lines),
             'bill_count': len(receivable_bills),
             'invoice_count': len(invoices),
             'receipt_count': len(receipts),
             'open_item_count': event_summary['open_item_count'],
-            'plan_count': len(receivable_plans),
-            'plan_variance_count': plan_tracks['totals']['variance_count'],
+            'plan_count': 0,
+            'plan_variance_count': 0,
         },
         'projects': projects,
         'orders': revenue_orders,
@@ -1810,10 +1873,15 @@ def _build_revenue_contract_workspace(instance):
         'mixed_lanes': mixed_lanes,
         'hybrid_month_summary': hybrid_month_summary,
         'plan_tracks': plan_tracks,
+        'forecast_batches': forecast_batches,
+        'future_batches': future_batches,
+        'billable_batches': billable_batches,
         'contract_lines': contract_lines,
         'billing_rules': billing_rules,
         'trigger_records': trigger_records,
         'adjustment_records': adjustment_records,
+        'receipt_allocations': receipt_allocations,
+        'invoice_mappings': invoice_mappings,
     }
 
 _REVENUE_EVENT_FILTER_KEYS = (
@@ -2103,7 +2171,7 @@ class RevenueContractEventExportView(ObjectPermissionRequiredMixin, View):
         writer = csv.writer(response)
         writer.writerow([
             '账期', '项目', '订单/开工单', '合同项', '应收账单', '确认/收款状态',
-            '风险', '应收金额', '开票金额', '回款金额', '未回款金额', '到期日期',
+            '商务协同', '预计回款日期', '风险', '应收金额', '开票金额', '回款金额', '未回款金额', '到期日期',
         ])
         for row in detail['rows']:
             project = getattr(row.get('contract_line'), 'project', None)
@@ -2114,6 +2182,8 @@ class RevenueContractEventExportView(ObjectPermissionRequiredMixin, View):
                 _revenue_csv_value(row.get('contract_line')),
                 _revenue_csv_value(row.get('bill')),
                 row.get('detail_status_label', ''),
+                row.get('coordination_status_label', ''),
+                row['expected_pay_date'].isoformat() if row.get('expected_pay_date') else '',
                 row.get('risk_level', ''),
                 row.get('net_amount', Decimal('0')),
                 row.get('mapped_amount', Decimal('0')),
@@ -2133,6 +2203,8 @@ def _revenue_receivable_bill_context(request, instance):
     return {
         'revenue_summary_cards': [
             {'label': '\u5e94\u6536\u51c0\u989d', 'value': instance.net_amount},
+            {'label': '\u5546\u52a1\u534f\u540c\u72b6\u6001', 'value': instance.get_coordination_status_display()},
+            {'label': '\u9884\u8ba1\u56de\u6b3e\u65e5\u671f', 'value': instance.expected_pay_date or '-'},
             {'label': '\u5df2\u5f00\u7968\u91d1\u989d', 'value': instance.invoiced_amount},
             {'label': '\u672a\u5f00\u7968\u91d1\u989d', 'value': instance.net_amount - instance.invoiced_amount},
             {'label': '\u5df2\u56de\u6b3e\u91d1\u989d', 'value': instance.receipted_amount},
@@ -2247,9 +2319,6 @@ def _revenue_project_context(request, instance):
 
 def _revenue_order_context(request, instance):
     contract_lines = instance.contract_lines.all()
-    receivable_plans = plugin_models.RevenueReceivablePlan.objects.filter(
-        contract_line__revenue_order=instance
-    )
     receivable_lines = plugin_models.RevenueReceivableLine.objects.filter(
         contract_line__revenue_order=instance
     )
@@ -2270,7 +2339,6 @@ def _revenue_order_context(request, instance):
         ],
         'revenue_related_panels': [
             _make_revenue_panel(request, '合同项', tables.RevenueContractLineListTable, contract_lines, ('revenue_order',)),
-            _make_revenue_panel(request, '应收计划', tables.RevenueReceivablePlanListTable, receivable_plans, ()),
             _make_revenue_panel(request, '应收明细', tables.RevenueReceivableLineListTable, receivable_lines, ()),
         ],
     }
@@ -2291,11 +2359,12 @@ def _revenue_contract_version_context(request, instance):
 def _revenue_contract_line_context(request, instance):
     receivable_lines = instance.receivable_lines.all()
     mappings = plugin_models.RevenueInvoiceMapping.objects.filter(receivable_line__contract_line=instance)
+    triggers = instance.trigger_records.all()
     return {
         'revenue_related_panels': [
             _make_revenue_panel(request, '\u8ba1\u8d39\u89c4\u5219', tables.RevenueBillingRuleListTable, instance.billing_rules.all(), ('contract_line',)),
             _make_revenue_panel(request, '\u8ba1\u8d39\u5206\u6bb5', tables.RevenueBillingSegmentListTable, instance.billing_segments.all(), ('contract_line',)),
-            _make_revenue_panel(request, '\u5e94\u6536\u8ba1\u5212', tables.RevenueReceivablePlanListTable, instance.receivable_plans.all(), ('contract_line',)),
+            _make_revenue_panel(request, '业务事件', tables.RevenueTriggerRecordListTable, triggers, ('contract_line',)),
             _make_revenue_panel(request, '\u5e94\u6536\u660e\u7ec6', tables.RevenueReceivableLineListTable, receivable_lines, ('contract_line',)),
             _make_revenue_panel(request, '\u53d1\u7968\u6620\u5c04', tables.RevenueInvoiceMappingListTable, mappings, ()),
             _make_revenue_panel(request, '\u56de\u6b3e\u5206\u914d', tables.RevenueReceiptAllocationListTable, plugin_models.RevenueReceiptAllocation.objects.filter(receivable_line__contract_line=instance), ()),
@@ -2304,47 +2373,21 @@ def _revenue_contract_line_context(request, instance):
 
 
 def _revenue_billing_rule_context(request, instance):
+    triggers = instance.trigger_records.all()
     return {
         'revenue_related_panels': [
             _make_revenue_panel(request, '\u8ba1\u8d39\u5206\u6bb5', tables.RevenueBillingSegmentListTable, instance.billing_segments.all(), ('billing_rule',)),
-            _make_revenue_panel(request, '\u5e94\u6536\u8ba1\u5212', tables.RevenueReceivablePlanListTable, instance.receivable_plans.all(), ('billing_rule',)),
+            _make_revenue_panel(request, '业务事件', tables.RevenueTriggerRecordListTable, triggers, ('billing_rule',)),
             _make_revenue_panel(request, '\u5e94\u6536\u660e\u7ec6', tables.RevenueReceivableLineListTable, instance.receivable_lines.all(), ('billing_rule',)),
         ],
     }
 
 
-def _revenue_receivable_plan_context(request, instance):
-    versions = instance.versions.all()
-    triggers = instance.trigger_records.all()
-    adjustments = instance.adjustments.all()
-    if instance.billing_rule.receivable_plans.count() == 1:
-        receivable_lines = instance.billing_rule.receivable_lines.filter(
-            Q(receivable_plan=instance) | Q(receivable_plan__isnull=True)
-        )
-    else:
-        receivable_lines = instance.receivable_lines.all()
-    current_version = versions.filter(is_current=True).first()
-    confirmed_adjustment_total = _sum_amount(adjustments.filter(status='confirmed'), 'amount')
-    return {
-        'revenue_summary_cards': [
-            {'label': '\u5f53\u524d\u8ba1\u5212\u91d1\u989d', 'value': current_version.planned_amount if current_version else 0},
-            {'label': '\u5b9e\u9645\u5e94\u6536\u91d1\u989d', 'value': _sum_amount(receivable_lines, 'net_amount')},
-            {'label': '\u5df2\u786e\u8ba4\u8c03\u6574', 'value': confirmed_adjustment_total},
-            {'label': '\u89e6\u53d1\u8bb0\u5f55', 'value': triggers.count()},
-        ],
-        'revenue_related_panels': [
-            _make_revenue_panel(request, '\u8ba1\u5212\u7248\u672c', tables.RevenueReceivablePlanVersionListTable, versions, ('plan',)),
-            _make_revenue_panel(request, '\u89e6\u53d1\u8bb0\u5f55', tables.RevenueTriggerRecordListTable, triggers, ('plan',)),
-            _make_revenue_panel(request, '\u8c03\u6574\u8bb0\u5f55', tables.RevenueAdjustmentRecordListTable, adjustments, ('plan',)),
-            _make_revenue_panel(request, '\u5173\u8054\u5e94\u6536\u660e\u7ec6', tables.RevenueReceivableLineListTable, receivable_lines, ('receivable_plan',)),
-        ],
-    }
-
-
-def _revenue_receivable_plan_version_context(request, instance):
+def _revenue_trigger_record_context(request, instance):
+    receivable_lines = instance.receivable_lines.all()
     return {
         'revenue_related_panels': [
-            _make_revenue_panel(request, '\u89e6\u53d1\u8bb0\u5f55', tables.RevenueTriggerRecordListTable, instance.trigger_records.all(), ('plan_version',)),
+            _make_revenue_panel(request, '关联应收明细', tables.RevenueReceivableLineListTable, receivable_lines, ('trigger_record',)),
         ],
     }
 
@@ -2393,8 +2436,7 @@ _REVENUE_CONTEXT_BUILDERS = {
     'RevenueContractVersion': _revenue_contract_version_context,
     'RevenueContractLine': _revenue_contract_line_context,
     'RevenueBillingRule': _revenue_billing_rule_context,
-    'RevenueReceivablePlan': _revenue_receivable_plan_context,
-    'RevenueReceivablePlanVersion': _revenue_receivable_plan_version_context,
+    'RevenueTriggerRecord': _revenue_trigger_record_context,
     'RevenueReceivableBill': _revenue_receivable_bill_context,
     'RevenueReceivableLine': _revenue_receivable_line_context,
     'RevenueInvoice': _revenue_invoice_context,
@@ -2449,6 +2491,13 @@ def _build_revenue_portfolio_filter_context(contract_queryset, params):
     contract_type_value = params.get('contract_type', '').strip()
     status_value = params.get('status', '').strip()
     owner_value = params.get('business_owner', '').strip()
+    coordination_choices = [
+        (item[0], item[1])
+        for item in plugin_models.RevenueCoordinationStatusChoices.CHOICES
+    ]
+    coordination_value = params.get('coordination_status', '').strip()
+    if coordination_value not in {value for value, _label in coordination_choices}:
+        coordination_value = ''
 
     customers = plugin_models.RevenueCustomer.objects.filter(
         revenue_contracts__in=contract_queryset
@@ -2492,6 +2541,7 @@ def _build_revenue_portfolio_filter_context(contract_queryset, params):
         'contract_type': contract_type_value,
         'status': status_value,
         'business_owner': owner_value,
+        'coordination_status': coordination_value,
     }
     return filtered_queryset, {
         'values': values,
@@ -2500,21 +2550,22 @@ def _build_revenue_portfolio_filter_context(contract_queryset, params):
         'contract_types': contract_type_choices,
         'statuses': status_choices,
         'owners': owners,
+        'coordination_statuses': coordination_choices,
         'active_count': sum(bool(value) for value in values.values()),
         'contract_count': filtered_queryset.count(),
     }
 
-def _build_revenue_portfolio_context(contract_queryset):
+def _build_revenue_portfolio_context(contract_queryset, coordination_status=None, fiscal_year=None, mode='current'):
     receivable_lines = list(
         plugin_models.RevenueReceivableLine.objects.filter(
             bill__contract__in=contract_queryset,
             bill__confirm_status='confirmed',
+            status='active',
         ).select_related(
             'bill',
             'bill__contract',
             'contract_line',
             'billing_rule',
-            'receivable_plan',
         )
     )
     invoice_mappings = list(
@@ -2546,41 +2597,49 @@ def _build_revenue_portfolio_context(contract_queryset):
         url_for=_url_for,
     )
 
-    receivable_plans = list(
-        plugin_models.RevenueReceivablePlan.objects.filter(
-            contract__in=contract_queryset,
-            status__in=('draft', 'effective'),
-        ).select_related(
-            'contract',
-            'contract_line',
-            'billing_rule',
-        )
+    adjustments_by_line = {}
+    for adjustment in plugin_models.RevenueAdjustmentRecord.objects.filter(
+        receivable_line__in=receivable_lines, status='confirmed',
+    ):
+        adjustments_by_line.setdefault(adjustment.receivable_line_id, []).append(adjustment)
+    for row in event_rows:
+        row['adjustment_records'] = adjustments_by_line.get(row['line'].pk, [])
+    fiscal_rows = [row for row in event_rows
+                   if not coordination_status or row.get('coordination_status') == coordination_status]
+    fiscal = build_fiscal_summary(fiscal_rows, fiscal_year=fiscal_year)
+    if mode == 'fiscal':
+        return {'revenue_fiscal': fiscal}
+
+    contract_lines = list(
+        plugin_models.RevenueContractLine.objects.filter(contract__in=contract_queryset)
     )
-    plan_versions = list(
-        plugin_models.RevenueReceivablePlanVersion.objects.filter(
-            plan__contract__in=contract_queryset,
-            plan__status__in=('draft', 'effective'),
-        ).select_related('plan').order_by('plan', 'version_no')
+    billing_rules = list(
+        plugin_models.RevenueBillingRule.objects.filter(contract_line__contract__in=contract_queryset)
     )
     trigger_records = list(
-        plugin_models.RevenueTriggerRecord.objects.filter(
-            plan__contract__in=contract_queryset,
-            plan__status__in=('draft', 'effective'),
-            status='confirmed',
-        ).select_related('plan', 'plan_version')
+        plugin_models.RevenueTriggerRecord.objects.filter(contract_line__contract__in=contract_queryset)
     )
-    plan_tracks = build_receivable_plan_tracks(
-        receivable_plans,
-        plan_versions,
-        trigger_records,
-        [],
-        event_rows,
-        url_for=_url_for,
+    batches = calculate_receivable_batches(
+        contract_lines,
+        billing_rules,
+        trigger_records=trigger_records,
+        existing_lines=list(plugin_models.RevenueReceivableLine.objects.filter(
+            bill__contract__in=contract_queryset,
+            bill__confirm_status__in=('draft', 'confirmed'),
+            status='active',
+        ).select_related('bill')),
     )
+    forecast_batches = [
+        b for b in batches
+        if b.schedule_state not in ('draft', 'confirmed')
+        and b.skip_reason_code not in ('trigger_outside_validity', 'receivable_outside_period')
+    ]
     return {
+        'revenue_fiscal': fiscal,
         'revenue_portfolio': build_revenue_portfolio(
             event_rows,
-            plan_tracks,
+            forecast_batches=forecast_batches,
+            coordination_status=coordination_status,
         ),
     }
 
@@ -2643,12 +2702,12 @@ def _export_revenue_portfolio_csv(portfolio, scope):
     writer = csv.writer(response)
     if scope == 'month':
         writer.writerow([
-            '合同', '应收来源', '类型', '到期时间', '计划状态', '业务状态',
+            '合同', '应收来源', '类型', '商务协同', '预计回款日期', '到期时间', '计划状态', '业务状态',
             '应收/计划金额', '已收金额', '未收金额',
         ])
     else:
         writer.writerow([
-            '合同', '应收来源', '类型', '到期时间', '计划状态', '业务状态',
+            '合同', '应收来源', '类型', '商务协同', '预计回款日期', '到期时间', '计划状态', '业务状态',
             '未收/计划金额',
         ])
 
@@ -2657,6 +2716,8 @@ def _export_revenue_portfolio_csv(portfolio, scope):
             _revenue_csv_value(detail.get('contract')),
             _revenue_csv_value(detail.get('source')),
             detail.get('kind_label', ''),
+            detail.get('coordination_status_label', ''),
+            detail['expected_pay_date'].isoformat() if detail.get('expected_pay_date') else '',
             detail['due_date'].isoformat() if detail.get('due_date') else '待触发',
             detail.get('schedule_status', ''),
             detail.get('status_label', ''),
@@ -2672,6 +2733,62 @@ def _export_revenue_portfolio_csv(portfolio, scope):
     return response
 
 
+def _prepare_revenue_overview_navigation(context, params, mode):
+    context['overview_mode'] = mode
+    fiscal = context['revenue_fiscal']
+    query = params.copy()
+    for key in ('export', 'month', 'window'):
+        query.pop(key, None)
+    query['fiscal_year'] = fiscal['selected']
+    for target in ('fiscal', 'current'):
+        query['mode'] = target
+        context[f'{target}_query'] = query.urlencode()
+    context['clear_query'] = f"mode={mode}&fiscal_year={fiscal['selected']}"
+    query['mode'] = 'fiscal'
+    query['export'] = 'fiscal_balances'
+    fiscal['export_query'] = query.urlencode()
+    query.pop('export', None)
+    fiscal['selected_month'] = None
+    for month in fiscal['months']:
+        query['month'] = month['key']
+        month['query_string'] = query.urlencode()
+        query['export'] = 'fiscal_month'
+        month['export_query_string'] = query.urlencode()
+        query.pop('export', None)
+        month['is_active'] = params.get('month') == month['key']
+        if month['is_active']:
+            fiscal['selected_month'] = month
+
+
+def _export_revenue_fiscal_csv(fiscal, scope):
+    month = fiscal.get('selected_month')
+    if scope == 'fiscal_month' and not month:
+        return None
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    suffix = month['key'] if scope == 'fiscal_month' else 'balances'
+    response['Content-Disposition'] = (
+        f'attachment; filename="receivables-fiscal-{fiscal["selected"]}-{suffix}-{fiscal["cutoff"]:%Y%m%d}.csv"'
+    )
+    response.write('\ufeff')
+    writer = csv.writer(response)
+    common = ['财年', '统计截至', '合同', '应收来源']
+    if scope == 'fiscal_month':
+        writer.writerow(common + ['业务日期', '类型', '金额'])
+        for item in month['export_details']:
+            writer.writerow([fiscal['selected'], fiscal['cutoff'],
+                             _revenue_csv_value(item['contract']), _revenue_csv_value(item['source']),
+                             item['date'], item['kind_label'], item['amount']])
+    else:
+        writer.writerow(common + ['应收日期', '到期日期', '年初未收', '本期新增', '本期调整',
+                                  '本期回款', '期末未收', '期末逾期未收'])
+        for item in fiscal['closing_export_details']:
+            writer.writerow([fiscal['selected'], fiscal['cutoff'],
+                             _revenue_csv_value(item['contract']), _revenue_csv_value(item['source']),
+                             item['receivable_date'], item['due_date'], item['opening'], item['additions'],
+                             item['adjustments'], item['receipts'], item['closing'], item['overdue']])
+    return response
+
+
 class RevenueReceivableOverviewView(ObjectPermissionRequiredMixin, View):
     queryset = plugin_models.RevenueContract.objects.all()
     template_name = 'netbox_contract/revenue_receivable_overview.html'
@@ -2680,12 +2797,30 @@ class RevenueReceivableOverviewView(ObjectPermissionRequiredMixin, View):
         return 'netbox_contract.view_revenuecontract'
 
     def get(self, request):
+        mode = 'current' if request.GET.get('mode') == 'current' else 'fiscal'
+        filter_params = request.GET.copy()
+        if mode == 'fiscal':
+            # Today's coordination state must not filter historical annual balances.
+            filter_params.pop('coordination_status', None)
         filtered_queryset, filter_context = _build_revenue_portfolio_filter_context(
             self.queryset,
-            request.GET,
+            filter_params,
         )
-        context = _build_revenue_portfolio_context(filtered_queryset)
+        context = _build_revenue_portfolio_context(
+            filtered_queryset,
+            coordination_status=filter_context['values']['coordination_status'],
+            fiscal_year=request.GET.get('fiscal_year'),
+            mode=mode,
+        )
         context['portfolio_filters'] = filter_context
+        _prepare_revenue_overview_navigation(context, filter_params, mode)
+        if mode == 'fiscal':
+            scope = request.GET.get('export')
+            if scope in ('fiscal_month', 'fiscal_balances'):
+                response = _export_revenue_fiscal_csv(context['revenue_fiscal'], scope)
+                if response is not None:
+                    return response
+            return render(request, self.template_name, context)
         _select_revenue_portfolio_band(
             context['revenue_portfolio'],
             request.GET.get('window'),
@@ -2709,13 +2844,13 @@ class RevenueReceivableOverviewView(ObjectPermissionRequiredMixin, View):
 
 class RevenueContractVisualView(generic.ObjectView):
     queryset = plugin_models.RevenueContract.objects.all()
-    template_name = 'netbox_contract/revenue_contract.html'
+    template_name = 'netbox_contract/revenue_contract_visual.html'
     get_extra_context = _revenue_object_extra_context
 
 
 class RevenueContractExecutiveView(generic.ObjectView):
     queryset = plugin_models.RevenueContract.objects.all()
-    template_name = 'netbox_contract/revenue_contract.html'
+    template_name = 'netbox_contract/revenue_contract_executive.html'
     get_extra_context = _revenue_object_extra_context
 
 
@@ -2729,8 +2864,6 @@ _REVENUE_VIEW_SPECS = [
     ('RevenueContractLine', 'RevenueContractLineListTable', 'RevenueContractLineFilterSet', 'RevenueContractLineForm'),
     ('RevenueBillingRule', 'RevenueBillingRuleListTable', 'RevenueBillingRuleFilterSet', 'RevenueBillingRuleForm'),
     ('RevenueBillingSegment', 'RevenueBillingSegmentListTable', 'RevenueBillingSegmentFilterSet', 'RevenueBillingSegmentForm'),
-    ('RevenueReceivablePlan', 'RevenueReceivablePlanListTable', 'RevenueReceivablePlanFilterSet', 'RevenueReceivablePlanForm'),
-    ('RevenueReceivablePlanVersion', 'RevenueReceivablePlanVersionListTable', 'RevenueReceivablePlanVersionFilterSet', 'RevenueReceivablePlanVersionForm'),
     ('RevenueTriggerRecord', 'RevenueTriggerRecordListTable', 'RevenueTriggerRecordFilterSet', 'RevenueTriggerRecordForm'),
     ('RevenueAdjustmentRecord', 'RevenueAdjustmentRecordListTable', 'RevenueAdjustmentRecordFilterSet', 'RevenueAdjustmentRecordForm'),
     ('RevenueReceivableBill', 'RevenueReceivableBillListTable', 'RevenueReceivableBillFilterSet', 'RevenueReceivableBillForm'),

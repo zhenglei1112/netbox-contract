@@ -5,15 +5,22 @@
 
 {% block controls %}
   <form method="get" class="rev-filter-controls" id="revenue-overview-filters" aria-label="应收总览筛选">
+    <input type="hidden" name="mode" value="{{ overview_mode }}">
     <input type="hidden" name="window" value="{{ revenue_portfolio.selected_band.key }}">
     {% if revenue_portfolio.selected_month %}<input type="hidden" name="month" value="{{ revenue_portfolio.selected_month.key }}">{% endif %}
     <span class="rev-filter-count"><i class="mdi mdi-filter-variant" aria-hidden="true"></i>{{ portfolio_filters.contract_count }}份合同</span>
+    {% if overview_mode == "fiscal" %}
+    <select class="form-select form-select-sm" name="fiscal_year" aria-label="财年" title="财年（自然年）" onchange="this.form.submit()"><option value="all"{% if revenue_fiscal.all_periods %} selected{% endif %}>全部期间</option>{% for year in revenue_fiscal.years %}<option value="{{ year }}"{% if year|stringformat:"s" == revenue_fiscal.selected %} selected{% endif %}>{{ year }} 财年</option>{% endfor %}</select>
+    {% else %}<input type="hidden" name="fiscal_year" value="{{ revenue_fiscal.selected }}">{% endif %}
     <select class="form-select form-select-sm" name="customer" aria-label="客户" title="客户" onchange="this.form.submit()"><option value="">全部客户</option>{% for customer in portfolio_filters.customers %}<option value="{{ customer.pk }}"{% if customer.pk|stringformat:"s" == portfolio_filters.values.customer %} selected{% endif %}>{{ customer }}</option>{% endfor %}</select>
     <select class="form-select form-select-sm" name="project" aria-label="项目" title="项目" onchange="this.form.submit()"><option value="">全部项目</option>{% for project in portfolio_filters.projects %}<option value="{{ project.pk }}"{% if project.pk|stringformat:"s" == portfolio_filters.values.project %} selected{% endif %}>{{ project }}</option>{% endfor %}</select>
     <select class="form-select form-select-sm" name="contract_type" aria-label="合同类型" title="合同类型" onchange="this.form.submit()"><option value="">全部类型</option>{% for value,label in portfolio_filters.contract_types %}<option value="{{ value }}"{% if value == portfolio_filters.values.contract_type %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="form-select form-select-sm" name="status" aria-label="合同状态" title="合同状态" onchange="this.form.submit()"><option value="">全部状态</option>{% for value,label in portfolio_filters.statuses %}<option value="{{ value }}"{% if value == portfolio_filters.values.status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="form-select form-select-sm" name="business_owner" aria-label="业务负责人" title="业务负责人" onchange="this.form.submit()"><option value="">全部负责人</option>{% for owner in portfolio_filters.owners %}<option value="{{ owner }}"{% if owner == portfolio_filters.values.business_owner %} selected{% endif %}>{{ owner }}</option>{% endfor %}</select>
-    {% if portfolio_filters.active_count %}<a class="btn btn-sm btn-outline-secondary btn-icon" href="{{ request.path }}?window={{ revenue_portfolio.selected_band.key }}" title="清除筛选" aria-label="清除筛选"><i class="mdi mdi-filter-remove-outline" aria-hidden="true"></i></a>{% endif %}
+    {% if overview_mode == "current" %}
+    <select class="form-select form-select-sm" name="coordination_status" aria-label="商务协同" title="商务协同" onchange="this.form.submit()"><option value="">全部协同</option>{% for value,label in portfolio_filters.coordination_statuses %}<option value="{{ value }}"{% if value == portfolio_filters.values.coordination_status %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    {% endif %}
+    {% if portfolio_filters.active_count %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}?{{ clear_query }}" title="清除筛选" aria-label="清除筛选"><i class="mdi mdi-filter-remove-outline" aria-hidden="true"></i></a>{% endif %}
   </form>
 {% endblock controls %}
 {% block content %}
@@ -61,22 +68,44 @@
       @media (max-width:767px) { .rev-band-grid { grid-template-columns:1fr 1fr; } .rev-month-row { grid-template-columns:76px minmax(120px,1fr); } .rev-month-total { grid-column:2; text-align:left; } .rev-filter-controls { justify-content:flex-start; margin-top:.5rem; } .rev-filter-controls .form-select { width:calc(50% - .25rem); } }
     </style>
 
+    <nav class="nav nav-tabs mb-3" aria-label="应收总览视图">
+      <a class="nav-link{% if overview_mode == 'fiscal' %} active{% endif %}" href="?{{ fiscal_query }}"{% if overview_mode == 'fiscal' %} aria-current="page"{% endif %}>财年总览</a>
+      <a class="nav-link{% if overview_mode == 'current' %} active{% endif %}" href="?{{ current_query }}"{% if overview_mode == 'current' %} aria-current="page"{% endif %}>当前催收</a>
+    </nav>
+    {% if overview_mode == 'fiscal' %}
     <div class="card rev-portfolio-hero mb-3">
       <div class="card-header">
         <div class="rev-portfolio-heading w-100">
           <div>
             <h2>企业应收总览</h2>
-            <div class="rev-portfolio-subtle">统一应收事件口径 · 数据截至 {{ portfolio.as_of_date|date:"Y-m-d" }}</div>
+            <div class="rev-portfolio-subtle">{% if revenue_fiscal.all_periods %}全部期间{% else %}{{ revenue_fiscal.selected }} 财年（自然年） · {{ revenue_fiscal.start|date:"Y-m-d" }} 起{% endif %} · 截至 {{ revenue_fiscal.cutoff|date:"Y-m-d" }}</div>
           </div>
-          <span class="badge text-bg-primary">{{ portfolio.totals.contract_count }} 份合同涉及应收</span>
+          <span class="badge text-bg-primary">{{ revenue_fiscal.contract_count }} 份合同涉及本期应收或回款</span>
         </div>
       </div>
       <div class="card-body">
         <div class="rev-portfolio-kpis">
-          <div class="rev-portfolio-kpi"><div class="label">已形成应收</div><div class="value">{{ portfolio.totals.formed_receivable|floatformat:2|intcomma }}</div></div>
-          <div class="rev-portfolio-kpi"><div class="label">已收款</div><div class="value">{{ portfolio.totals.receipt_total|floatformat:2|intcomma }}</div></div>
-          <div class="rev-portfolio-kpi"><div class="label">未收款</div><div class="value">{{ portfolio.totals.open_receivable|floatformat:2|intcomma }}</div></div>
-          <div class="rev-portfolio-kpi"><div class="label">逾期及逾期计划</div><div class="value text-danger">{{ portfolio.totals.overdue|floatformat:2|intcomma }}</div></div>
+          {% if not revenue_fiscal.all_periods %}<div class="rev-portfolio-kpi"><div class="label">年初未收余额</div><div class="value">{{ revenue_fiscal.totals.opening|floatformat:2|intcomma }}</div></div>{% endif %}
+          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}新增应收（调整前）</div><div class="value">{{ revenue_fiscal.totals.additions|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}应收调整</div><div class="value">{{ revenue_fiscal.totals.adjustments|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}回款</div><div class="value">{{ revenue_fiscal.totals.receipts|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">截至期末未收余额</div><div class="value">{{ revenue_fiscal.totals.closing|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">其中：逾期未收</div><div class="value text-danger">{{ revenue_fiscal.totals.overdue|floatformat:2|intcomma }}</div></div>
+        </div>
+        <p class="rev-portfolio-subtle mt-3 mb-0">年初未收 + 本年新增 + 本年调整 − 本年回款 = 期末未收。新增按应收日期、回款按到账日期统计，仅含有效应收分配（含收回往年欠款）。已收清仍计入年度新增与回款。历史年份按当前有效记录重算；未登记调整日期的历史修正计入原应收。</p>
+      </div>
+    </div>
+
+    {% include 'netbox_contract/revenue_fiscal_details.html' %}
+    {% else %}
+    <div class="card mb-3">
+      <div class="card-header"><div><h3 class="card-title mb-0">当前催收与预测</h3><div class="rev-portfolio-subtle">截至 {{ portfolio.as_of_date|date:"Y-m-d" }} · 覆盖全部年份的当前欠款与滚动预测</div></div></div>
+      <div class="card-body">
+        <div class="rev-portfolio-kpis">
+          <div class="rev-portfolio-kpi"><div class="label">当前未收余额</div><div class="value">{{ portfolio.totals.open_receivable|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi border-success"><div class="label text-success"><i class="mdi mdi-check-circle-outline"></i> 已协调·可回款</div><div class="value text-success">{{ portfolio.totals.ready_to_collect|floatformat:2|intcomma }}</div><div class="rev-portfolio-subtle">{{ portfolio.totals.ready_to_collect_count }} 项确定性回款</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">逾期未收</div><div class="value text-danger">{{ portfolio.totals.overdue_receivable|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">逾期未出账计划</div><div class="value text-danger">{{ portfolio.totals.overdue_planned|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">未来已排期计划</div><div class="value">{{ portfolio.totals.future_planned|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">待触发金额</div><div class="value text-secondary">{{ portfolio.totals.pending_trigger|floatformat:2|intcomma }}</div></div>
         </div>
@@ -117,19 +146,31 @@
       </div>
       <div class="table-responsive">
         <table class="table table-hover table-vcenter mb-0">
-          <thead><tr><th>合同</th><th>应收来源</th><th>类型</th><th>到期时间</th><th>状态</th><th class="text-end">未收/计划金额</th></tr></thead>
+          <thead><tr><th>合同</th><th>应收来源</th><th>类型</th><th>商务协同</th><th>到期时间</th><th>状态</th><th class="text-end">未收/计划金额</th></tr></thead>
           <tbody>
             {% for detail in portfolio.selected_band.details %}
               <tr>
                 <td>{% if detail.contract_url %}<a href="{{ detail.contract_url }}">{{ detail.contract }}</a>{% else %}{{ detail.contract|default:"-" }}{% endif %}</td>
                 <td>{% if detail.source_url %}<a href="{{ detail.source_url }}">{{ detail.source }}</a>{% else %}{{ detail.source }}{% endif %}</td>
                 <td><span class="badge {% if detail.kind == 'formed' %}text-bg-info{% else %}text-bg-secondary{% endif %}">{{ detail.kind_label }}</span>{% if detail.uncertain %} <span class="badge text-bg-warning">日期预计</span>{% endif %}</td>
+                <td>
+                  {% if detail.coordination_status == 'ready' %}
+                    <span class="badge text-bg-success">已协调·可回款</span>
+                  {% elif detail.coordination_status == 'disputed' %}
+                    <span class="badge text-bg-danger">客户争议</span>
+                  {% elif detail.kind == 'formed' %}
+                    <span class="badge text-bg-secondary">跟进中</span>
+                  {% else %}
+                    <span class="badge text-bg-light text-muted">计划中</span>
+                  {% endif %}
+                  {% if detail.expected_pay_date %}<div class="rev-portfolio-subtle">预计: {{ detail.expected_pay_date|date:"m-d" }}</div>{% endif %}
+                </td>
                 <td>{% if detail.due_date %}{{ detail.due_date|date:"Y-m-d" }}{% else %}待触发{% endif %}<div class="rev-portfolio-subtle">{{ detail.schedule_status }}</div></td>
                 <td>{{ detail.status_label }}</td>
                 <td class="text-end fw-semibold">{{ detail.amount|floatformat:2|intcomma }}</td>
               </tr>
             {% empty %}
-              <tr><td colspan="6" class="text-center text-muted py-4">该时间带暂无应收或计划明细</td></tr>
+              <tr><td colspan="7" class="text-center text-muted py-4">该时间带暂无应收或计划明细</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -182,13 +223,25 @@
         </div>
         <div class="table-responsive">
           <table class="table table-hover table-vcenter mb-0">
-            <thead><tr><th>合同</th><th>应收来源</th><th>类型</th><th>到期时间</th><th>状态</th><th class="text-end">应收/计划</th><th class="text-end">已收</th><th class="text-end">未收</th></tr></thead>
+            <thead><tr><th>合同</th><th>应收来源</th><th>类型</th><th>商务协同</th><th>到期时间</th><th>状态</th><th class="text-end">应收/计划</th><th class="text-end">已收</th><th class="text-end">未收</th></tr></thead>
             <tbody>
               {% for detail in portfolio.selected_month.details %}
                 <tr>
                   <td>{% if detail.contract_url %}<a href="{{ detail.contract_url }}">{{ detail.contract }}</a>{% else %}{{ detail.contract|default:"-" }}{% endif %}</td>
                   <td>{% if detail.source_url %}<a href="{{ detail.source_url }}">{{ detail.source }}</a>{% else %}{{ detail.source }}{% endif %}</td>
                   <td><span class="badge {% if detail.kind == 'formed' %}text-bg-info{% else %}text-bg-secondary{% endif %}">{{ detail.kind_label }}</span>{% if detail.uncertain %} <span class="badge text-bg-warning">日期预计</span>{% endif %}</td>
+                  <td>
+                    {% if detail.coordination_status == 'ready' %}
+                      <span class="badge text-bg-success">已协调·可回款</span>
+                    {% elif detail.coordination_status == 'disputed' %}
+                      <span class="badge text-bg-danger">客户争议</span>
+                    {% elif detail.kind == 'formed' %}
+                      <span class="badge text-bg-secondary">跟进中</span>
+                    {% else %}
+                      <span class="badge text-bg-light text-muted">计划中</span>
+                    {% endif %}
+                    {% if detail.expected_pay_date %}<div class="rev-portfolio-subtle">预计: {{ detail.expected_pay_date|date:"m-d" }}</div>{% endif %}
+                  </td>
                   <td>{{ detail.due_date|date:"Y-m-d" }}<div class="rev-portfolio-subtle">{{ detail.schedule_status }}</div></td>
                   <td>{{ detail.status_label }}</td>
                   <td class="text-end fw-semibold">{{ detail.amount|floatformat:2|intcomma }}</td>
@@ -196,12 +249,13 @@
                   <td class="text-end{% if detail.outstanding_amount %} text-danger{% endif %}">{{ detail.outstanding_amount|floatformat:2|intcomma }}</td>
                 </tr>
               {% empty %}
-                <tr><td colspan="8" class="text-center text-muted py-4">该月份暂无应收或计划明细</td></tr>
+                <tr><td colspan="9" class="text-center text-muted py-4">该月份暂无应收或计划明细</td></tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
       </div>
+    {% endif %}
     {% endif %}
   {% endwith %}
 

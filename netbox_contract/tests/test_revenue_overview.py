@@ -129,7 +129,7 @@ class RevenueReceivableOverviewViewTests(SimpleTestCase):
         source = template.template.source
 
         self.assertIn('{% block controls %}', source)
-        self.assertEqual(source.count('onchange="this.form.submit()"'), 5)
+        self.assertEqual(source.count('onchange="this.form.submit()"'), 6)
         self.assertNotIn('应用筛选', source)
         self.assertNotIn('筛选范围', source)
         self.assertIn('#monthly-details', source)

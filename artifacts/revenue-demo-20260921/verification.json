@@ -1,0 +1,33 @@
+{
+  "counts": {
+    "customers": 6,
+    "projects": 7,
+    "contracts": 20,
+    "contract-projects": 21,
+    "orders": 14,
+    "contract-versions": 24,
+    "contract-lines": 47,
+    "billing-rules": 47,
+    "billing-segments": 40,
+    "receivable-plans": 6,
+    "receivable-plan-versions": 9,
+    "trigger-records": 31,
+    "adjustment-records": 9,
+    "receivable-bills": 37,
+    "receivable-lines": 39,
+    "invoices": 33,
+    "invoice-lines": 33,
+    "invoice-mappings": 35,
+    "receipts": 25,
+    "receipt-allocations": 36,
+    "sync-logs": 4
+  },
+  "contract_types": {
+    "hybrid": 4,
+    "order": 3,
+    "framework": 3,
+    "milestone": 4,
+    "recurring": 6
+  },
+  "errors": []
+}

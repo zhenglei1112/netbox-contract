@@ -343,8 +343,6 @@ _REVENUE_URL_SPECS = [
     ('revenue/contract-lines', 'revenuecontractline', models.RevenueContractLine, views.RevenueContractLineListView, views.RevenueContractLineEditView, views.RevenueContractLineDeleteView),
     ('revenue/billing-rules', 'revenuebillingrule', models.RevenueBillingRule, views.RevenueBillingRuleListView, views.RevenueBillingRuleEditView, views.RevenueBillingRuleDeleteView),
     ('revenue/billing-segments', 'revenuebillingsegment', models.RevenueBillingSegment, views.RevenueBillingSegmentListView, views.RevenueBillingSegmentEditView, views.RevenueBillingSegmentDeleteView),
-    ('revenue/receivable-plans', 'revenuereceivableplan', models.RevenueReceivablePlan, views.RevenueReceivablePlanListView, views.RevenueReceivablePlanEditView, views.RevenueReceivablePlanDeleteView),
-    ('revenue/receivable-plan-versions', 'revenuereceivableplanversion', models.RevenueReceivablePlanVersion, views.RevenueReceivablePlanVersionListView, views.RevenueReceivablePlanVersionEditView, views.RevenueReceivablePlanVersionDeleteView),
     ('revenue/trigger-records', 'revenuetriggerrecord', models.RevenueTriggerRecord, views.RevenueTriggerRecordListView, views.RevenueTriggerRecordEditView, views.RevenueTriggerRecordDeleteView),
     ('revenue/adjustment-records', 'revenueadjustmentrecord', models.RevenueAdjustmentRecord, views.RevenueAdjustmentRecordListView, views.RevenueAdjustmentRecordEditView, views.RevenueAdjustmentRecordDeleteView),
     ('revenue/receivable-bills', 'revenuereceivablebill', models.RevenueReceivableBill, views.RevenueReceivableBillListView, views.RevenueReceivableBillEditView, views.RevenueReceivableBillDeleteView),

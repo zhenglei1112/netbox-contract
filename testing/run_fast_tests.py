@@ -14,11 +14,15 @@ TEST_FILES = (
     'test_revenue_generation.py',
     'test_revenue_timeline.py',
     'test_revenue_portfolio.py',
+    'test_revenue_fiscal.py',
     'test_revenue_view_filters.py',
     'test_datetime_utc_save.py',
     'test_detail_pagination.py',
     'test_revenue_plan_ui_visibility.py',
+    'test_revenue_contract_operations.py',
     'test_migration_dependencies.py',
+    'test_revenue_matrix_t1_t9.py',
+    'test_revenue_defects_fix.py',
 )
 
 
