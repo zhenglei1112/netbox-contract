@@ -9,7 +9,7 @@ PROJECT_CHOICE_TONES = {
         'rack': 'amber', 'pipe': 'slate', 'composite': 'teal',
     },
     'status': {
-        'pending': 'slate', 'in_progress': 'green', 'suspended': 'amber',
+        'pending': 'slate', 'in_progress': 'green', 'suspended': 'orange',
         'completed': 'blue', 'terminated': 'red',
     },
 }
@@ -30,6 +30,9 @@ PROJECT_BADGE_PALETTES = {
 
 def render_project_badge(field_name, value, label):
     tone = PROJECT_CHOICE_TONES.get(field_name, {}).get(value, 'slate')
+    if field_name == 'status':
+        from .status_badges import color_badge
+        return color_badge(label, 'grey' if tone == 'slate' else tone)
     return format_html(
         '<span class="badge revenue-project-badge revenue-project-badge--{}">{}</span>',
         tone, label,

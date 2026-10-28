@@ -42,6 +42,6 @@ def test_every_project_choice_has_a_defined_badge_color():
 
 def test_badge_labels_are_escaped_and_unknown_values_get_neutral_color():
     html = render_project_badge('status', 'unrecognized', '<script>bad</script>')
-    assert 'revenue-project-badge--slate' in html
+    assert 'bg-secondary-lt' in html
     assert '<script>' not in html
     assert '&lt;script&gt;' in html

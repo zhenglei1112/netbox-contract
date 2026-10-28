@@ -1,0 +1,77 @@
+{% load revenue_status %}
+{% for section in group.rule_sections %}
+<div class="px-2 pt-2 fw-bold small">{{ section.label }}</div>
+<div class="table-responsive">
+  <table class="table table-sm table-hover mb-0 align-middle">
+    <thead>
+      <tr>
+        <th>规则模式</th>
+        {% if section.is_recurring %}
+        <th>计费周期</th>
+        <th>结算方向</th>
+        <th>账单生成日</th>
+        <th>折算规则</th>
+        {% else %}
+        <th>应收日期</th>
+        <th class="text-end">付款额</th>
+        <th class="text-end">付款比例</th>
+        {% endif %}
+        <th>状态</th>
+        <th class="text-end">操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in section.entries %}
+        {% with rule=entry.rule %}
+        <tr>
+          <td><a href="{{ rule.get_absolute_url }}">{{ rule.get_rule_type_display }}</a>{% if rule.rule_type != 'recurring' %}<div class="small text-body-secondary">{{ rule.get_amount_method_display }}</div>{% endif %}</td>
+          <td>
+            {% if rule.rule_type == 'recurring' %}
+              {{ rule.get_billing_cycle_display }} · {{ rule.get_billing_cycle_mode_display }}
+            {% else %}
+              {{ rule.receivable_date|date:"Y-m-d"|default:"待补日期" }}
+            {% endif %}
+          </td>
+          {% if section.is_recurring %}
+          <td>{{ rule.get_billing_direction_display|default:"-" }}</td>
+          <td>{% if rule.bill_generation_day %}每月 {{ rule.bill_generation_day }} 日{% else %}-{% endif %}</td>
+          <td>{{ rule.get_proration_rule_display }}</td>
+          {% else %}
+          <td class="text-end">
+            {% if entry.payment_amount is not None %}{{ entry.payment_amount|floatformat:2 }}{% else %}—{% endif %}
+            {% if entry.amount_is_calculated %}<div class="small text-body-secondary">自动计算</div>{% endif %}
+          </td>
+          <td class="text-end">
+            {% if entry.payment_percentage is not None %}{{ entry.payment_percentage|floatformat:2 }}%{% else %}—{% endif %}
+            {% if entry.percentage_is_calculated %}<div class="small text-body-secondary">{% if entry.payment_percentage is not None %}自动计算{% else %}无法计算，请核对合同项金额与付款额{% endif %}</div>{% endif %}
+          </td>
+          {% endif %}
+          <td>
+            {% revenue_status_badge rule %}
+          </td>
+          <td class="text-end text-nowrap noprint">
+            <span class="btn-group dropdown">
+              <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuebillingrule_edit' pk=rule.pk %}?return_url={{ request.path }}{% if rule_return_anchor %}%23{{ rule_return_anchor }}{% endif %}" title="编辑规则" aria-label="编辑规则">
+                <i class="mdi mdi-pencil" aria-hidden="true"></i>
+              </a>
+              <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                <span class="visually-hidden">切换下拉菜单</span>
+              </a>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li>
+                  <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuebillingrule_delete' pk=rule.pk %}?return_url={{ request.path }}{% if rule_return_anchor %}%23{{ rule_return_anchor }}{% endif %}">
+                    <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除规则
+                  </a>
+                </li>
+              </ul>
+            </span>
+          </td>
+        </tr>
+        {% endwith %}
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% empty %}
+<div class="text-muted text-center py-2">暂无计费规则，请点击右上角“为该项添加计费规则”</div>
+{% endfor %}

@@ -60,6 +60,7 @@ from django.db import connection, models, transaction, IntegrityError
 from django.utils import timezone
 from decimal import Decimal, ROUND_HALF_UP
 from netbox_contract.services.revenue_pricing import AMOUNT_METHOD_CHOICES, PRICING_CHOICES, line_amount
+from netbox_contract.validators import validate_pdf_attachment
 
 
 class Tag(models.Model):
@@ -106,6 +107,7 @@ namespace.update(
         'PRICING_CHOICES': PRICING_CHOICES,
         'AMOUNT_METHOD_CHOICES': AMOUNT_METHOD_CHOICES,
         'line_amount': line_amount,
+        'validate_pdf_attachment': validate_pdf_attachment,
         'reverse': lambda *a, **k: '/test/',
     }
 )
@@ -131,6 +133,29 @@ for node in classes:
 localize = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_apply_revenue_verbose_names')
 exec(compile(ast.Module(body=[localize], type_ignores=[]), module.__file__, 'exec'), namespace)
 namespace['_apply_revenue_verbose_names']()
+
+from netbox_contract.status_badges import (
+    MODEL_STATUS_CHOICES, FIELD_STATUS_CHOICES, status_badge, forecast_badge, color_badge,
+    make_status_renderer,
+)
+for model_name, model_class in list(namespace.items()):
+    if not isinstance(model_class, type) or not issubclass(model_class, models.Model):
+        continue
+    if not model_name.startswith('Revenue'):
+        continue
+    for model_field in model_class._meta.fields:
+        choice_name = (MODEL_STATUS_CHOICES.get(model_name) if model_field.name == 'status'
+                       else FIELD_STATUS_CHOICES.get(model_field.name))
+        if not choice_name:
+            continue
+        for code, label, tone in namespace[choice_name].CHOICES:
+            record = model_class(**{model_field.name: code})
+            html = str(status_badge(record, model_field.name))
+            expected = 'secondary' if tone == 'grey' else tone
+            assert f'bg-{expected}-lt' in html and str(label) in html, (model_name, model_field.name, code, html)
+            assert make_status_renderer(model_field.name, plain=True)(record) == label
+assert '&lt;script&gt;' in str(color_badge('<script>', 'red'))
+print('PASS: all production revenue status choices render their configured colors and escaped labels')
 
 if '--date-migration' in sys.argv:
     import importlib.util
@@ -205,9 +230,41 @@ contract = Contract.objects.create(
     sign_date=datetime.date(2026, 1, 1),
     start_date=datetime.date(2026, 1, 1),
 )
-version = Version.objects.create(
-    contract=contract, version_code='V1', start_date=datetime.date(2026, 1, 1), status='effective'
+version = contract.versions.get()
+assert version.version_code == '初始版本'
+assert version.change_type == 'original' and version.status == 'effective'
+assert version.start_date == contract.start_date and version.end_date is None
+contract.name = 'Updated contract'
+contract.save(update_fields=['name'])
+assert contract.versions.count() == 1
+version.version_code = 'V1'
+version.save(update_fields=['version_code'])
+contract.end_date = datetime.date(2026, 12, 31)
+contract.save(update_fields=['end_date'])
+version.refresh_from_db()
+assert version.version_code == 'V1' and version.end_date is None
+assert contract.versions.count() == 1
+
+dated_contract = Contract.objects.create(
+    contract_code='DATED-INITIAL', customer=customer, sign_date=datetime.date(2026, 1, 1),
+    start_date=datetime.date(2026, 2, 1), end_date=datetime.date(2027, 1, 31), status='draft',
 )
+dated_version = dated_contract.versions.get()
+assert dated_version.version_code == '初始版本'
+assert dated_version.start_date == dated_contract.start_date and dated_version.end_date == dated_contract.end_date
+assert dated_version.change_type == 'original' and dated_version.status == 'effective'
+
+from unittest.mock import patch
+with patch.object(Version, 'save', side_effect=RuntimeError('initial version failed')):
+    try:
+        Contract.objects.create(contract_code='ROLLBACK-INITIAL', customer=customer,
+                                sign_date=datetime.date(2026, 1, 1), start_date=datetime.date(2026, 1, 1))
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Expected version creation failure')
+assert not Contract.objects.filter(contract_code='ROLLBACK-INITIAL').exists()
+print('PASS: new contracts get one effective original version, copy dates, do not duplicate on edit and roll back together')
 line = Line.objects.create(
     contract=contract,
     contract_version=version,
@@ -437,3 +494,428 @@ saved.bill.refresh_from_db()
 assert saved.bill.sla_deduction == D('15000') and saved.bill.net_amount == D('185000')
 assert not ReceivableSerializer(saved, data={'sla_deduction': '-1'}, partial=True).is_valid()
 print('PASS: receivable form and API expose SLA, derive net amounts and synchronize bill totals')
+
+# Order details include rules only from their linked contract lines, even before billing.
+from types import SimpleNamespace
+from django.db.models import Sum
+from netbox_contract.services.revenue_rule_details import build_rule_detail_sections
+
+Order = namespace['RevenueOrder']
+order = Order.objects.create(contract=contract, project=project, order_code='ORDER-DETAIL')
+other_order = Order.objects.create(contract=contract, project=project, order_code='OTHER-ORDER')
+empty_order = Order.objects.create(contract=contract, project=project, order_code='EMPTY-ORDER')
+Line.objects.filter(pk=line.pk).update(revenue_order=order)
+Line.objects.filter(pk=unit_line.pk).update(revenue_order=other_order)
+panel_calls = []
+
+
+def capture_panel(request, title, table_class, rows, hide_columns):
+    panel_calls.append((title, list(rows)))
+    return {'title': title}
+
+
+order_globals = dict(plugin_models=module, Decimal=D, Sum=Sum, line_amount=line_amount,
+                     build_rule_detail_sections=build_rule_detail_sections,
+                     _make_revenue_panel=capture_panel,
+                     tables=SimpleNamespace(RevenueContractLineListTable=object,
+                                            RevenueReceivableLineListTable=object))
+exec(compile(ast.Module(body=[n for n in view_tree.body if isinstance(n, ast.FunctionDef)
+                             and n.name in ('_revenue_order_context', '_sum_amount')],
+                        type_ignores=[]), '<production-order-context>', 'exec'), order_globals)
+context = order_globals['_revenue_order_context'](None, order)
+panel = next(p for p in context['revenue_related_panels'] if p.get('kind') == 'billing_rules')
+assert [g['contract_line'].pk for g in panel['rule_groups']] == [line.pk]
+visible_ids = {entry['rule'].pk for g in panel['rule_groups']
+               for section in g['rule_sections'] for entry in section['entries']}
+assert visible_ids == set(line.billing_rules.values_list('pk', flat=True))
+assert visible_ids.isdisjoint(unit_line.billing_rules.values_list('pk', flat=True))
+other_context = order_globals['_revenue_order_context'](None, other_order)
+other_panel = next(p for p in other_context['revenue_related_panels'] if p.get('kind') == 'billing_rules')
+assert other_panel['rule_groups'][0]['rule_sections'], 'Rules must be visible without receivables'
+empty_context = order_globals['_revenue_order_context'](None, empty_order)
+assert next(p for p in empty_context['revenue_related_panels'] if p.get('kind') == 'billing_rules')['rule_groups'] == []
+print('PASS: order details load linked billing rules, exclude other orders and handle empty orders')
+
+# Version PDF uploads use the production form, storage and permission-filtered response.
+import importlib.util
+from tempfile import TemporaryDirectory
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
+from django.test import override_settings
+from django.views import View
+from django.db.migrations.state import ModelState, ProjectState
+
+version_form_node = next(n for n in forms_tree.body if isinstance(n, ast.ClassDef)
+                         and n.name == 'RevenueContractVersionForm')
+exec(compile(ast.Module(body=[version_form_node], type_ignores=[]), '<production-version-form>', 'exec'), form_globals)
+VersionForm = form_globals['RevenueContractVersionForm']
+version_data = dict(contract=contract.pk, version_code=version.version_code, change_type='original',
+                    start_date=version.start_date.isoformat(), status=version.status,
+                    attachment_name='签署合同')
+pdf_bytes = b'%PDF-1.4\n%%EOF\n'
+with TemporaryDirectory(dir=ROOT / 'artifacts') as media_root, override_settings(MEDIA_ROOT=media_root):
+    assert Path(media_root).resolve().is_relative_to((ROOT / 'artifacts').resolve())
+    upload = SimpleUploadedFile('contract.PDF', pdf_bytes, content_type='application/pdf')
+    form = VersionForm(data=version_data, files={'attachment': upload}, instance=Version.objects.get(pk=version.pk))
+    assert form.is_valid(), form.errors
+    assert form.fields['attachment'].widget.attrs['accept'] == '.pdf,application/pdf'
+    saved_version = form.save()
+    assert Version.objects.get(pk=version.pk).attachment_name == '签署合同'
+    assert list(form.fields).index('attachment_name') < list(form.fields).index('attachment')
+    assert saved_version.attachment.name.startswith('netbox_contract/revenue_versions/')
+    assert saved_version.attachment.storage.exists(saved_version.attachment.name)
+    assert saved_version.attachment.open('rb').read() == pdf_bytes
+    saved_version.attachment.close()
+    for filename, content in (('fake.pdf', b'not a PDF'), ('wrong.txt', pdf_bytes)):
+        invalid_form = VersionForm(data=version_data,
+            files={'attachment': SimpleUploadedFile(filename, content)}, instance=Version.objects.get(pk=version.pk))
+        assert not invalid_form.is_valid() and 'attachment' in invalid_form.errors
+    retained = VersionForm(data=version_data, instance=Version.objects.get(pk=version.pk))
+    assert retained.is_valid(), retained.errors
+    assert retained.save().attachment.name == saved_version.attachment.name
+    rename_form = VersionForm(data={**version_data, 'attachment_name': '合同正式签署版'},
+                              instance=Version.objects.get(pk=version.pk))
+    assert rename_form.is_valid(), rename_form.errors
+    renamed = rename_form.save()
+    assert renamed.attachment_name == '合同正式签署版'
+    assert renamed.attachment.name == saved_version.attachment.name
+    attachment_html = str(retained['attachment'])
+    for label in ('当前附件', '更换附件', '清除附件'):
+        assert label in attachment_html, attachment_html
+    for label in ('Currently:', 'Change:', '>Clear<'):
+        assert label not in attachment_html, attachment_html
+
+    class RestrictedVersions:
+        def restrict(self, user, action):
+            assert action == 'view'
+            return Version.objects.filter(pk__in=user.allowed_ids)
+
+    attachment_node = next(n for n in view_tree.body if isinstance(n, ast.ClassDef)
+                           and n.name == 'RevenueContractVersionAttachmentView')
+    attachment_globals = dict(plugin_models=module, ObjectPermissionRequiredMixin=type('Mixin', (), {}),
+                              View=View, FileResponse=FileResponse, Http404=Http404,
+                              get_object_or_404=get_object_or_404)
+    exec(compile(ast.Module(body=[attachment_node], type_ignores=[]), '<production-attachment-view>', 'exec'), attachment_globals)
+    viewer = attachment_globals['RevenueContractVersionAttachmentView']()
+    viewer.queryset = RestrictedVersions()
+    assert viewer.get_required_permission() == 'netbox_contract.view_revenuecontractversion'
+    request = SimpleNamespace(user=SimpleNamespace(allowed_ids=[version.pk]))
+    response = viewer.get(request, version.pk)
+    assert response['Content-Type'] == 'application/pdf'
+    assert response['Content-Disposition'].startswith('inline;')
+    assert response['X-Frame-Options'] == 'SAMEORIGIN'
+    assert b''.join(response.streaming_content) == pdf_bytes
+    response.close()
+    try:
+        viewer.get(SimpleNamespace(user=SimpleNamespace(allowed_ids=[])), version.pk)
+    except Http404:
+        pass
+    else:
+        raise AssertionError('Unpermitted version attachment was readable')
+    clear_form = VersionForm(data={**version_data, 'attachment-clear': 'on'}, instance=Version.objects.get(pk=version.pk))
+    assert clear_form.is_valid(), clear_form.errors
+    assert not clear_form.save().attachment
+    try:
+        viewer.get(request, version.pk)
+    except Http404:
+        pass
+    else:
+        raise AssertionError('Missing attachment did not return 404')
+
+state = ProjectState()
+state.add_model(ModelState('netbox_contract', 'RevenueContractVersion', [
+    ('id', models.AutoField(primary_key=True)), ('version_code', models.CharField(max_length=50)),
+], options={'db_table': 'version_attachment_migration_check'}))
+with connection.schema_editor() as editor:
+    editor.create_model(state.apps.get_model('netbox_contract', 'RevenueContractVersion'))
+old_version = state.apps.get_model('netbox_contract', 'RevenueContractVersion').objects.create(version_code='existing')
+spec = importlib.util.spec_from_file_location('attachment_migration', ROOT / 'netbox_contract/migrations/0067_revenuecontractversion_attachment.py')
+migration_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(migration_module)
+migration = migration_module.Migration('0067', 'netbox_contract')
+with connection.schema_editor() as editor:
+    final = migration.apply(state.clone(), editor)
+migrated_model = final.apps.get_model('netbox_contract', 'RevenueContractVersion')
+assert not migrated_model.objects.get(pk=old_version.pk).attachment
+assert migrated_model._meta.get_field('attachment').deconstruct()[3] == Version._meta.get_field('attachment').deconstruct()[3]
+with connection.schema_editor() as editor:
+    migration.unapply(state, editor)
+assert state.apps.get_model('netbox_contract', 'RevenueContractVersion').objects.get(pk=old_version.pk).version_code == 'existing'
+print('PASS: version PDF upload/retention/clear, invalid files, inline authorized preview and reversible 0067 migration')
+
+order_form_node = next(n for n in forms_tree.body if isinstance(n, ast.ClassDef) and n.name == 'RevenueOrderForm')
+exec(compile(ast.Module(body=[order_form_node], type_ignores=[]), '<production-order-form>', 'exec'), form_globals)
+OrderForm = form_globals['RevenueOrderForm']
+order_data = dict(order_code=order.order_code, contract=contract.pk, project=project.pk,
+                  amount='0', status='draft', source_system='REVENUE_SYS', attachment_name='开工单扫描件')
+with TemporaryDirectory(dir=ROOT / 'artifacts') as media_root, override_settings(MEDIA_ROOT=media_root):
+    assert Path(media_root).resolve().is_relative_to((ROOT / 'artifacts').resolve())
+    form = OrderForm(data=order_data, files={'attachment': SimpleUploadedFile('order.pdf', pdf_bytes)},
+                     instance=Order.objects.get(pk=order.pk))
+    assert form.is_valid(), form.errors
+    assert form.fields['attachment'].widget.attrs['accept'] == '.pdf,application/pdf'
+    saved_order = form.save()
+    assert Order.objects.get(pk=order.pk).attachment_name == '开工单扫描件'
+    assert list(form.fields).index('attachment_name') < list(form.fields).index('attachment')
+    assert saved_order.attachment.name.startswith('netbox_contract/revenue_orders/')
+    retained = OrderForm(data=order_data, instance=Order.objects.get(pk=order.pk))
+    assert retained.is_valid(), retained.errors
+    assert retained.save().attachment.name == saved_order.attachment.name
+    attachment_html = str(retained['attachment'])
+    assert '当前附件' in attachment_html and '更换附件' in attachment_html and '清除附件' in attachment_html
+    assert 'Currently:' not in attachment_html and 'Change:' not in attachment_html
+    for filename, content in (('fake.pdf', b'not a PDF'), ('wrong.txt', pdf_bytes)):
+        form = OrderForm(data=order_data, files={'attachment': SimpleUploadedFile(filename, content)},
+                         instance=Order.objects.get(pk=order.pk))
+        assert not form.is_valid() and 'attachment' in form.errors
+    replacement = OrderForm(data=order_data,
+        files={'attachment': SimpleUploadedFile('replacement.pdf', pdf_bytes + b'\nreplacement')},
+        instance=Order.objects.get(pk=order.pk))
+    assert replacement.is_valid(), replacement.errors
+    assert replacement.save().attachment.name != saved_order.attachment.name
+
+    class RestrictedOrders:
+        def restrict(self, user, action):
+            assert action == 'view'
+            return Order.objects.filter(pk__in=user.allowed_ids)
+
+    attachment_node = next(n for n in view_tree.body if isinstance(n, ast.ClassDef)
+                           and n.name == 'RevenueOrderAttachmentView')
+    exec(compile(ast.Module(body=[attachment_node], type_ignores=[]), '<production-order-attachment>', 'exec'), attachment_globals)
+    viewer = attachment_globals['RevenueOrderAttachmentView']()
+    viewer.queryset = RestrictedOrders()
+    assert viewer.get_required_permission() == 'netbox_contract.view_revenueorder'
+    request = SimpleNamespace(user=SimpleNamespace(allowed_ids=[order.pk]))
+    response = viewer.get(request, order.pk)
+    assert response['Content-Type'] == 'application/pdf'
+    assert response['Content-Disposition'].startswith('inline;')
+    assert response['X-Frame-Options'] == 'SAMEORIGIN'
+    assert b''.join(response.streaming_content) == pdf_bytes + b'\nreplacement'
+    response.close()
+    for request_ids, target_pk in (([], order.pk), ([order.pk], other_order.pk)):
+        try:
+            viewer.get(SimpleNamespace(user=SimpleNamespace(allowed_ids=request_ids)), target_pk)
+        except Http404:
+            pass
+        else:
+            raise AssertionError('Unpermitted order attachment was readable')
+    clear_form = OrderForm(data={**order_data, 'attachment-clear': 'on'}, instance=Order.objects.get(pk=order.pk))
+    assert clear_form.is_valid(), clear_form.errors
+    assert not clear_form.save().attachment
+    try:
+        viewer.get(request, order.pk)
+    except Http404:
+        pass
+    else:
+        raise AssertionError('Missing order attachment did not return 404')
+
+state = ProjectState()
+state.add_model(ModelState('netbox_contract', 'RevenueOrder', [
+    ('id', models.AutoField(primary_key=True)), ('order_code', models.CharField(max_length=100)),
+], options={'db_table': 'order_attachment_migration_check'}))
+old_model = state.apps.get_model('netbox_contract', 'RevenueOrder')
+with connection.schema_editor() as editor:
+    editor.create_model(old_model)
+old_order = old_model.objects.create(order_code='existing-order')
+spec = importlib.util.spec_from_file_location('order_attachment_migration', ROOT / 'netbox_contract/migrations/0068_revenueorder_attachment.py')
+migration_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(migration_module)
+migration = migration_module.Migration('0068', 'netbox_contract')
+with connection.schema_editor() as editor:
+    final = migration.apply(state.clone(), editor)
+migrated_model = final.apps.get_model('netbox_contract', 'RevenueOrder')
+assert not migrated_model.objects.get(pk=old_order.pk).attachment
+assert migrated_model._meta.get_field('attachment').deconstruct()[3] == Order._meta.get_field('attachment').deconstruct()[3]
+with connection.schema_editor() as editor:
+    migration.unapply(state, editor)
+assert old_model.objects.get(pk=old_order.pk).order_code == 'existing-order'
+print('PASS: order PDF upload/replace/retain/clear, invalid files, authorized inline preview and reversible 0068 migration')
+
+# Aggregate direct PDF fields and optional attachment-plugin files with object scopes.
+from netbox_contract.services import revenue_attachments as attachment_service
+
+
+class AttachmentSourceType(models.Model):
+    app_label = models.CharField(max_length=100)
+    model = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = 'netbox_contract'
+
+
+class ScopedAttachment(models.Model):
+    object_type = models.ForeignKey(AttachmentSourceType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+    file = models.FileField()
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = 'netbox_contract'
+
+
+class SharedAttachment(models.Model):
+    file = models.FileField()
+    name = models.CharField(max_length=100)
+
+    class Meta:
+        app_label = 'netbox_contract'
+
+
+class AttachmentAssignment(models.Model):
+    attachment = models.ForeignKey(SharedAttachment, on_delete=models.CASCADE,
+                                   related_name='attachment_assignments')
+    object_type = models.ForeignKey(AttachmentSourceType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+
+    class Meta:
+        app_label = 'netbox_contract'
+
+
+with connection.schema_editor() as editor:
+    editor.create_model(AttachmentSourceType)
+    editor.create_model(ScopedAttachment)
+    editor.create_model(SharedAttachment)
+    editor.create_model(AttachmentAssignment)
+Version.objects.filter(pk=version.pk).update(attachment='versions/version.pdf')
+Order.objects.filter(pk=order.pk).update(attachment='orders/order.pdf')
+hidden_version = Version.objects.create(contract=contract, version_code='hidden', status='draft',
+                                        start_date=datetime.date(2026, 1, 1), attachment='versions/hidden.pdf')
+foreign_contract = Contract.objects.create(contract_code='FOREIGN', customer=customer,
+                                           start_date=datetime.date(2026, 1, 1), sign_date=datetime.date(2026, 1, 1))
+foreign_order = Order.objects.create(contract=foreign_contract, project=project, order_code='FOREIGN',
+                                     attachment='orders/foreign.pdf')
+plugin_items = []
+for obj in (contract, version, order, hidden_version, foreign_order):
+    source_type, _ = AttachmentSourceType.objects.get_or_create(
+        app_label=obj._meta.app_label, model=obj._meta.model_name)
+    plugin_items.append(ScopedAttachment.objects.create(object_type=source_type, object_id=obj.pk,
+                        file=f'plugin/{obj._meta.model_name}-{obj.pk}.pdf', name=f'File {obj.pk}'))
+user = SimpleNamespace(allowed={
+    'revenuecontractversion': [version.pk], 'revenueorder': [order.pk, foreign_order.pk],
+    'scopedattachment': [obj.pk for obj in plugin_items],
+})
+queryset_class = models.QuerySet
+original_restrict = getattr(queryset_class, 'restrict', None)
+
+
+def restrict_attachment_scope(self, user, action):
+    assert action == 'view'
+    return self.filter(pk__in=user.allowed.get(self.model._meta.model_name, []))
+
+
+queryset_class.restrict = restrict_attachment_scope
+original_model = attachment_service.attachment_model
+original_reverse = attachment_service.reverse
+attachment_service.reverse = lambda name, args: '/' + name.split(':')[-1] + '/' + '/'.join(map(str, args)) + '/'
+try:
+    attachment_service.attachment_model = lambda: None
+    rows = attachment_service.contract_attachment_rows(contract, user)
+    assert {r['filename'] for r in rows} == {'version.pdf', 'order.pdf'}
+    assert {r['name'] for r in rows} == {'签署合同', '开工单扫描件'}
+    # Names can be edited independently; blank names fall back to the stored filename.
+    Version.objects.filter(pk=version.pk).update(attachment_name='')
+    Order.objects.filter(pk=order.pk).update(attachment_name='更新后的开工单名称')
+    rows = attachment_service.contract_attachment_rows(contract, user)
+    assert {r['name'] for r in rows} == {'version.pdf', '更新后的开工单名称'}
+    attachment_service.attachment_model = lambda: ScopedAttachment
+    rows = attachment_service.contract_attachment_rows(contract, user)
+    assert len(rows) == 5
+    assert {r['source_type'] for r in rows} == {'合同', '合同版本', '订单/开工单'}
+    assert all(r['can_preview'] for r in rows)
+    assert {r['plugin_attachment_id'] for r in rows if r['plugin_attachment_id']} == {obj.pk for obj in plugin_items[:3]}
+    user.allowed['scopedattachment'] = [plugin_items[0].pk]
+    assert len(attachment_service.contract_attachment_rows(contract, user)) == 3
+    # The aggregate preview must apply the same contract and file scopes.
+    preview_node = next(n for n in view_tree.body if isinstance(n, ast.ClassDef)
+                        and n.name == 'RevenueContractAttachmentPreviewView')
+    preview_globals = dict(attachment_globals, contract_attachment_rows=attachment_service.contract_attachment_rows)
+    exec(compile(ast.Module(body=[preview_node], type_ignores=[]), '<aggregate-preview>', 'exec'), preview_globals)
+    previewer = preview_globals['RevenueContractAttachmentPreviewView']()
+    user.allowed['revenuecontract'] = [contract.pk]
+    request = SimpleNamespace(user=user)
+    assert previewer.get_required_permission() == 'netbox_contract.view_revenuecontract'
+    with TemporaryDirectory(dir=ROOT / 'artifacts') as media_root, override_settings(MEDIA_ROOT=media_root):
+        assert Path(media_root).resolve().is_relative_to((ROOT / 'artifacts').resolve())
+        from django.core.files.base import ContentFile
+        uploaded = plugin_items[0]
+        uploaded.file.save('contract.pdf', ContentFile(pdf_bytes), save=True)
+        response = previewer.get(request, contract.pk, uploaded.pk)
+        assert response['Content-Type'] == 'application/pdf'
+        assert response['Content-Disposition'].startswith('inline;')
+        assert b''.join(response.streaming_content) == pdf_bytes
+        response.close()
+        uploaded.file.save('contract.docx', ContentFile(b'document'), save=True)
+        response = previewer.get(request, contract.pk, uploaded.pk)
+        assert response['Content-Disposition'].startswith('attachment;')
+        assert b''.join(response.streaming_content) == b'document'
+        response.close()
+    for target_contract, target_file in ((contract.pk, plugin_items[2].pk),
+                                          (contract.pk, plugin_items[-1].pk),
+                                          (foreign_contract.pk, plugin_items[0].pk)):
+        try:
+            previewer.get(request, target_contract, target_file)
+        except Http404:
+            pass
+        else:
+            raise AssertionError('Aggregate preview exposed an unpermitted attachment')
+    # Current plugin schema: the attachment has no object_id/object_type fields.
+    shared = SharedAttachment.objects.create(file='shared/shared.pdf', name='Shared PDF')
+    links = []
+    for obj in (contract, version, order, hidden_version, foreign_order):
+        source_type = AttachmentSourceType.objects.get(app_label=obj._meta.app_label,
+                                                       model=obj._meta.model_name)
+        links.append(AttachmentAssignment.objects.create(attachment=shared, object_type=source_type,
+                                                         object_id=obj.pk))
+    user.allowed['sharedattachment'] = [shared.pk]
+    user.allowed['attachmentassignment'] = [link.pk for link in links]
+    attachment_service.attachment_model = lambda: SharedAttachment
+    rows = attachment_service.contract_attachment_rows(contract, user)
+    assert len(rows) == 5, rows
+    shared_rows = [row for row in rows if row['plugin_attachment_id'] == shared.pk]
+    assert len(shared_rows) == 3
+    assert {row['source_type'] for row in shared_rows} == {'合同', '合同版本', '订单/开工单'}
+    user.allowed['attachmentassignment'] = [links[0].pk]
+    assert len(attachment_service.contract_attachment_rows(contract, user)) == 3
+    user.allowed['sharedattachment'] = []
+    assert len(attachment_service.contract_attachment_rows(contract, user)) == 2
+    try:
+        previewer.get(request, contract.pk, shared.pk)
+    except Http404:
+        pass
+    else:
+        raise AssertionError('Hidden shared attachment was previewable')
+finally:
+    attachment_service.attachment_model = original_model
+    attachment_service.reverse = original_reverse
+    if original_restrict is None:
+        del queryset_class.restrict
+    else:
+        queryset_class.restrict = original_restrict
+print('PASS: aggregate attachment sources, optional plugin, object permissions and cross-contract preview isolation')
+
+state = ProjectState()
+for model_name in ('RevenueContractVersion', 'RevenueOrder'):
+    state.add_model(ModelState('netbox_contract', model_name, [
+        ('id', models.AutoField(primary_key=True)), ('attachment', models.FileField(blank=True)),
+    ], options={'db_table': model_name.lower() + '_attachment_name_check'}))
+    old_model = state.apps.get_model('netbox_contract', model_name)
+    with connection.schema_editor() as editor:
+        editor.create_model(old_model)
+    old_model.objects.create(attachment='existing.pdf')
+spec = importlib.util.spec_from_file_location('attachment_names_migration', ROOT / 'netbox_contract/migrations/0069_revenue_attachment_names.py')
+migration_module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(migration_module)
+migration = migration_module.Migration('0069', 'netbox_contract')
+with connection.schema_editor() as editor:
+    final = migration.apply(state.clone(), editor)
+for model_name in ('RevenueContractVersion', 'RevenueOrder'):
+    migrated_model = final.apps.get_model('netbox_contract', model_name)
+    existing = migrated_model.objects.get()
+    assert existing.attachment.name == 'existing.pdf' and existing.attachment_name == ''
+    assert migrated_model._meta.get_field('attachment_name').deconstruct()[3] == namespace[model_name]._meta.get_field('attachment_name').deconstruct()[3]
+with connection.schema_editor() as editor:
+    migration.unapply(state, editor)
+for model_name in ('RevenueContractVersion', 'RevenueOrder'):
+    assert state.apps.get_model('netbox_contract', model_name).objects.get().attachment.name == 'existing.pdf'
+print('PASS: reversible 0069 adds optional attachment names and preserves existing file references')

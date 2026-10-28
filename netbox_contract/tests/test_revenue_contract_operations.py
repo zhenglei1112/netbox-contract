@@ -4,9 +4,38 @@ from pathlib import Path
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_billing_rule_details_render_fields_for_each_rule_type():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, str(PACKAGE_ROOT.parent / 'testing/check_rule_details.py')],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_version_pdf_modal_javascript():
+    import shutil
+    import subprocess
+
+    node = shutil.which('node')
+    if node is None:
+        import pytest
+        pytest.skip('Node.js is required for the PDF modal check')
+    result = subprocess.run(
+        [node, str(PACKAGE_ROOT.parent / 'testing/check_version_pdf_modal.js')],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_revenue_contract_template_has_in_place_operations():
     template = (
         PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'revenue_contract.html'
+    ).read_text(encoding='utf-8-sig')
+    template += (
+        PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'inc' / 'revenue_rule_sections.html'
     ).read_text(encoding='utf-8-sig')
 
     # 1. 顶部操作栏有“快速新建”下拉菜单，包含版本、合同项、项目关联等
@@ -50,22 +79,24 @@ def test_revenue_contract_template_has_in_place_operations():
     assert 'revenuereceivablebill_edit' in template
     assert 'revenuereceivablebill_delete' in template
     assert '商务协同' in template
-    assert '已协调·可回款' in template
+    assert "{% revenue_status_badge row.bill 'coordination_status' %}" in template
     assert 'revenueadjustmentrecord_add' not in template
     assert 'revenueadjustmentrecord_edit' not in template
     assert 'revenueadjustmentrecord_delete' not in template
 
     # 发票与核销
-    assert 'revenueinvoice_add' in template
+    assert "kind='invoice'" in template
+    assert '新建并关联发票' in template
     assert 'revenueinvoice_edit' in template
     assert 'revenueinvoice_delete' in template
-    assert 'revenueinvoicemapping_add' in template
+    assert '关联已有发票' in template
 
     # 回款与分配
-    assert 'revenuereceipt_add' in template
+    assert "kind='receipt'" in template
+    assert '登记并分配回款' in template
     assert 'revenuereceipt_edit' in template
     assert 'revenuereceipt_delete' in template
-    assert 'revenuereceiptallocation_add' in template
+    assert '分配已有回款' in template
     assert 'revenuereceiptallocation_edit' in template
     assert 'revenuereceiptallocation_delete' in template
 

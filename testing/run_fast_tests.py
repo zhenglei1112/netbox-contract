@@ -24,6 +24,7 @@ TEST_FILES = (
     'test_detail_pagination.py',
     'test_revenue_plan_ui_visibility.py',
     'test_revenue_contract_operations.py',
+    'test_revenue_settlement.py',
     'test_revenue_billing_rule_form.py',
     'test_revenue_project_totals.py',
     'test_revenue_project_badges.py',

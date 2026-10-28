@@ -164,13 +164,9 @@ class RevenueModelValidationTestCase(TestCase):
             business_owner='李四',
             source_system='REVENUE_SYS',
         )
-        self.version = RevenueContractVersion.objects.create(
-            contract=self.contract,
-            version_code='V1.0',
-            change_type='original',
-            start_date=date(2026, 1, 1),
-            status='effective',
-        )
+        self.version = self.contract.versions.get(version_code='初始版本')
+        self.version.version_code = 'V1.0'
+        self.version.save(update_fields=['version_code'])
         self.contract_line = RevenueContractLine.objects.create(
             contract=self.contract,
             contract_version=self.version,

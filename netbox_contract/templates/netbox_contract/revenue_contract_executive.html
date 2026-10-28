@@ -67,7 +67,7 @@
 {# 1. 资金流向流程管道 #}
 <div class="card mb-3">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <h5 class="card-title mb-0">资金流向与转化 (Pipeline)</h5>
+    <h5 class="card-title mb-0">资金流向与转化</h5>
     <span class="badge text-bg-secondary">{{ profile.label }}</span>
   </div>
   <div class="card-body">
@@ -75,7 +75,7 @@
       <div class="viz-step">
         <div class="viz-step-title">① 合同总金额</div>
         <div class="viz-step-value">{{ overview.contract_amount }}</div>
-        <div class="viz-step-meta">合同签约标的</div>
+
       </div>
       <div class="viz-step">
         <div class="viz-step-title">② 已形成应收</div>
@@ -105,9 +105,9 @@
   <div class="exec-metric"><div class="label">已形成应收</div><div class="value">{{ overview.receivable_total }}</div><div class="text-muted small">形成率 {{ overview.receivable_rate }}</div></div>
   <div class="exec-metric"><div class="label">已开具发票</div><div class="value">{{ overview.invoiced_total }}</div><div class="text-muted small">开票进度 {{ overview.invoice_rate }}</div></div>
   <div class="exec-metric"><div class="label">已到账回款</div><div class="value">{{ overview.receipt_total }}</div><div class="text-muted small">回款进度 {{ overview.receipt_rate }}</div></div>
-  <div class="exec-metric"><div class="label">尚未回款金额</div><div class="value text-danger">{{ overview.unreceived_total }}</div><div class="text-muted small">资金沉淀</div></div>
-  <div class="exec-metric"><div class="label">逾期未收款</div><div class="value text-danger">{{ overview.overdue_total }}</div><div class="text-muted small">逾期敞口</div></div>
-  <div class="exec-metric"><div class="label">待处理明细数</div><div class="value">{{ overview.open_item_count }}</div><div class="text-muted small">待处理</div></div>
+  <div class="exec-metric"><div class="label">尚未回款金额</div><div class="value text-danger">{{ overview.unreceived_total }}</div></div>
+  <div class="exec-metric"><div class="label">逾期未收款</div><div class="value text-danger">{{ overview.overdue_total }}</div></div>
+  <div class="exec-metric"><div class="label">待处理明细数</div><div class="value">{{ overview.open_item_count }}</div></div>
 </div>
 
 {# 3. 阶段收款履约图与月度对账日历 (二者融合) #}
@@ -225,7 +225,6 @@
 <div class="card mb-3">
   <div class="card-header d-flex justify-content-between align-items-center">
     <h5 class="card-title mb-0">待处理明细清单</h5>
-    <span class="text-muted small">展示未开票或未回款的明细项，可点击查看详情</span>
   </div>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">

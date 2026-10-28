@@ -1,0 +1,51 @@
+<style>
+  #revenue-version-pdf-modal .modal-dialog {
+    width: 94%;
+    max-width: 1800px;
+    margin-left: auto;
+    margin-right: auto;
+    transform: none;
+    transition: none;
+  }
+  #revenue-version-pdf-modal .modal-body {
+    background: #525659;
+  }
+</style>
+<div class="modal" id="revenue-version-pdf-modal" tabindex="-1" aria-labelledby="revenue-version-pdf-title" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="revenue-version-pdf-title">合同版本 PDF 附件</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body p-0">
+        <iframe title="合同版本 PDF 附件预览" class="w-100 border-0 d-block" style="height: 80vh;"></iframe>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  (() => {
+    const modal = document.getElementById('revenue-version-pdf-modal');
+    const frame = modal.querySelector('iframe');
+    const title = modal.querySelector('.modal-title');
+    let pendingUrl = '';
+    modal.addEventListener('show.bs.modal', (event) => {
+      const trigger = event.relatedTarget;
+      if (!trigger || !trigger.dataset.pdfUrl) {
+        event.preventDefault();
+        return;
+      }
+      title.textContent = trigger.dataset.pdfTitle || `合同版本 ${trigger.dataset.versionCode} · PDF 附件`;
+      frame.title = title.textContent;
+      pendingUrl = trigger.dataset.pdfUrl;
+    });
+    modal.addEventListener('shown.bs.modal', () => {
+      if (pendingUrl) frame.src = pendingUrl;
+    });
+    modal.addEventListener('hidden.bs.modal', () => {
+      pendingUrl = '';
+      frame.removeAttribute('src');
+    });
+  })();
+</script>

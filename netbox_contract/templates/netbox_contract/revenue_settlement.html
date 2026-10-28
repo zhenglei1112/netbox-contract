@@ -1,0 +1,70 @@
+{% extends 'base/layout.html' %}
+{% load static %}
+{% block title %}{% if kind == 'invoice' %}关联发票{% else %}分配回款{% endif %} · {{ object }}{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div><h1 class="h2">{% if kind == 'invoice' %}关联发票{% else %}分配回款{% endif %}</h1>
+    <p class="text-muted mb-0"><a href="{{ object.get_absolute_url }}">{{ object }}</a> · 客户：{{ object.customer }}</p></div>
+  <a class="btn btn-outline-secondary" href="{{ return_url }}">返回合同</a>
+</div>
+<div class="btn-group mb-3">
+  {% for choice in choices %}<a class="btn {% if mode == choice.mode %}btn-primary{% else %}btn-outline-primary{% endif %}" href="{{ choice.url }}">
+    {% if choice.mode == 'existing' %}{% if kind == 'invoice' %}选择已有发票{% else %}选择已有回款{% endif %}{% else %}{% if kind == 'invoice' %}新建并关联发票{% else %}登记并分配回款{% endif %}{% endif %}
+  </a>{% endfor %}
+</div>
+{% if not has_targets %}<div class="alert alert-warning">当前范围内没有可操作的应收。请先生成应收并确认账单；已作废应收不可关联。
+  <a href="{{ object.get_absolute_url }}#contract-receivable">查看并确认账单</a>。
+  {% if mode == 'new' %}也可勾选“仅登记，稍后关联”。{% endif %}</div>{% endif %}
+{% if selected %}<div class="card mb-3"><div class="card-header"><h2 class="card-title">本次应收范围</h2></div><div class="table-responsive">
+  <table class="table table-sm mb-0"><thead><tr><th>账单 / 状态</th><th>项目 / 订单</th><th>合同项 / 规则</th><th>期间</th><th>应收净额</th><th>已关联发票</th><th>已回款</th><th>本次可用余额</th></tr></thead>
+    <tbody>{% for line in selected %}<tr><td><a href="{{ line.bill.get_absolute_url }}">{{ line.bill }}</a> / 已确认</td>
+      <td>{{ line.contract_line.project }} / {{ line.contract_line.revenue_order|default:'无订单' }}</td><td>{{ line.contract_line.charge_item }} / {{ line.billing_rule }}</td>
+      <td>{{ line.start_date|date:'Y-m-d' }}～{{ line.end_date|date:'Y-m-d' }}</td><td>{{ line.net_amount }}</td>
+      <td>{{ line.settlement_mapped }}</td><td>{{ line.settlement_received }}</td><td>{{ line.settlement_remaining }}</td></tr>{% endfor %}</tbody>
+  </table></div></div>{% endif %}
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if missing_invoice_details %}<div class="alert alert-warning">所选发票没有可查看的明细，请先补充发票明细或检查明细查看权限。
+  {% if perms.netbox_contract.add_revenueinvoiceline %}<a href="{% url 'plugins:netbox_contract:revenueinvoiceline_add' %}?invoice={{ source.pk }}&return_url={{ request.get_full_path|urlencode }}">补充发票明细</a>{% endif %}
+  <a href="{{ source.get_absolute_url }}">查看原始发票</a>。</div>{% endif %}
+<form method="post" id="settlement-form">
+  {% csrf_token %}<input type="hidden" name="operation_token" value="{{ operation_token }}">
+  {{ header.non_field_errors }}
+  <div class="card mb-3"><div class="card-body">
+    {% if source_form_field %}<div class="mb-3"><label class="form-label" for="{{ source_form_field.id_for_label }}">{{ source_form_field.label }}</label>
+      <input type="search" class="form-control mb-2" id="source-search" placeholder="按发票号码或银行流水号筛选" aria-label="搜索已有发票或回款">
+      {{ source_form_field }}{{ source_form_field.errors }}
+      <button class="btn btn-sm btn-outline-primary mt-2" type="button" id="load-source">载入可用明细与余额</button>
+      <div class="form-text">选择当前客户已有记录后载入，再填写下方金额。已有记录也可能用于其他合同，可用余额按全部有效关联计算。</div>
+    </div>{% endif %}
+    <div class="row">{% for field in header %}{% if field.name != 'source' %}<div class="col-md-4 mb-3">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
+    </div>{% endif %}{% endfor %}</div>
+  </div></div>
+  {% if document_form %}<div class="card mb-3"><div class="card-header"><h2 class="card-title">{% if kind == 'invoice' %}新发票{% else %}新回款{% endif %}信息</h2></div>
+    <div class="card-body">{{ document_form.non_field_errors }}<div class="row">{% for field in document_form %}<div class="col-md-4 mb-3">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}</div>
+      <div class="form-text">总额可以大于本次{% if kind == 'invoice' %}关联{% else %}分配{% endif %}额，剩余余额保留供后续使用。</div>
+    </div></div>{% endif %}
+  {% if details %}<div class="card mb-3"><div class="card-header"><h2 class="card-title">发票明细</h2></div><div class="card-body">
+    {{ details.management_form }}{{ details.non_form_errors }}
+    <p class="text-muted">明细金额合计须等于发票总额。下方关联表通过序号选择明细。</p>
+    <div id="details-forms">{% for form in details %}{% include 'netbox_contract/inc/revenue_settlement_row.html' with number=forloop.counter %}{% endfor %}</div>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-add-form="details">添加发票明细</button>
+  </div></div>
+  <template id="details-empty">{% include 'netbox_contract/inc/revenue_settlement_row.html' with form=details.empty_form number='__number__' %}</template>{% endif %}
+  <div class="card mb-3" id="allocation-card"><div class="card-header"><h2 class="card-title">{% if kind == 'invoice' %}关联应收{% else %}分配到应收{% endif %}</h2></div>
+    <div class="card-body">{{ rows.management_form }}{{ rows.non_form_errors }}
+      <p class="text-muted">目标应收显示剩余可用金额；每行填写本次金额。{% if kind == 'receipt' %}对应发票可留空，直接核销应收。{% endif %}</p>
+      <div id="rows-forms">{% for form in rows %}{% include 'netbox_contract/inc/revenue_settlement_row.html' with number=forloop.counter %}{% endfor %}</div>
+      <button type="button" class="btn btn-sm btn-outline-primary" data-add-form="rows">添加应收分配行</button>
+      <span class="ms-3">本次合计：<strong id="allocation-total">0.00</strong></span>
+    </div></div>
+  <template id="rows-empty">{% include 'netbox_contract/inc/revenue_settlement_row.html' with form=rows.empty_form number='__number__' %}</template>
+  <div class="d-flex gap-2 mb-4"><button type="submit" class="btn btn-primary" id="settlement-submit"
+    data-normal-label="{% if mode == 'new' %}{% if kind == 'invoice' %}保存发票并关联应收{% else %}保存回款并分配{% endif %}{% else %}{% if kind == 'invoice' %}确认关联{% else %}确认分配{% endif %}{% endif %}">
+    {% if mode == 'new' %}{% if kind == 'invoice' %}保存发票并关联应收{% else %}保存回款并分配{% endif %}{% else %}{% if kind == 'invoice' %}确认关联{% else %}确认分配{% endif %}{% endif %}
+  </button><a class="btn btn-outline-secondary" href="{{ return_url }}">取消</a>
+  {% if source %}<a class="btn btn-link" href="{{ source.get_absolute_url }}">查看原始记录</a>{% endif %}</div>
+</form>
+<script src="{% static 'netbox_contract/revenue_settlement.js' %}" defer></script>
+{% endblock %}

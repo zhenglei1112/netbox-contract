@@ -22,7 +22,6 @@
       {% endfor %}</tbody>
     </table>
   </div>
-  <div class="card-footer text-muted">蓝色：新增应收 · 绿色：实际回款。当前月份余额截至 {{ revenue_fiscal.cutoff|date:"Y-m-d" }}；历史余额按当前有效记录重算。</div>
 </div>
 {% if revenue_fiscal.selected_month %}
 <div class="card mb-3" id="fiscal-month-details">

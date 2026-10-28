@@ -36,11 +36,7 @@ def build_timeline_view_profile(contract_type, *, active_filter=None):
             if is_recurring
             else '\u7efc\u5408\u5e94\u6536\u65f6\u95f4\u8f74'
         ),
-        'description': (
-            '\u96c6\u4e2d\u67e5\u770b\u903e\u671f\u3001\u5f85\u89e6\u53d1\u53ca\u672a\u676530\u5929\u5e94\u6536\uff1b\u5b8c\u6574\u5e74\u5ea6\u8ba1\u5212\u8bf7\u67e5\u770b\u5468\u671f\u8d26\u5355\u77e9\u9635\u3002'
-            if is_recurring
-            else ''
-        ),
+        'description': '',
         'summary_label': '\u5f53\u524d\u7b5b\u9009\u6c47\u603b',
         'empty_filter_message': (
             '\u5f53\u524d\u6ca1\u6709\u903e\u671f\u3001\u5f85\u89e6\u53d1\u6216\u672a\u676530\u5929\u5e94\u6536\uff1b\u53ef\u5207\u6362\u5230\u201c\u5168\u90e8\u201d\u67e5\u770b\u5b8c\u6574\u8ba1\u5212\u3002'

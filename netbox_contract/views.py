@@ -16,17 +16,20 @@ from django.db.models import Case, F, Q, Sum, When
 from django.db.models.functions import Round
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
-from django.http import JsonResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.utils import timezone
 from netbox.views import generic
 from netbox.views.generic.utils import get_prerequisite_model
 from utilities.forms import restrict_form_fields
 from utilities.paginator import get_paginate_count
 from utilities.querydict import normalize_querydict
-from utilities.views import ObjectPermissionRequiredMixin, register_model_view
+from utilities.views import ObjectPermissionRequiredMixin, ViewTab, register_model_view
 
 from . import filtersets, forms, models as plugin_models, tables
 from .services.revenue_pricing import line_amount
+from .services.revenue_rule_details import build_rule_detail_sections
+from .services.revenue_attachments import contract_attachment_rows
+from .settlement_views import RevenueContractSettlementView
 from .services.revenue_events import build_revenue_event_rows, summarize_revenue_events
 from .services.revenue_generation import build_receivable_generation_preview, calculate_receivable_batches
 from .services.revenue_generation_calendar import (
@@ -1687,6 +1690,9 @@ def _build_revenue_contract_workspace(instance):
         billing_rules,
         existing_lines=receivable_lines,
     )
+    forecast_batches.sort(key=lambda batch: (
+        batch.receivable_date or date.max, batch.idempotent_key,
+    ))
     future_batches = [b for b in forecast_batches if b.is_future or b.status == 'pending_date']
     billable_batches = [b for b in forecast_batches if b.is_billable]
     receivable_total = event_summary['receivable_total']
@@ -1707,6 +1713,9 @@ def _build_revenue_contract_workspace(instance):
             'project': contract_line.project,
             'version': contract_line.contract_version,
             'rules': rules_by_contract_line.get(contract_line.pk, []),
+            'rule_sections': build_rule_detail_sections(
+                contract_line, rules_by_contract_line.get(contract_line.pk, []),
+            ),
             'segments': segments_by_contract_line.get(contract_line.pk, []),
             'receivable_count': len(related_rows),
             'receivable_total': sum((row['net_amount'] for row in related_rows), Decimal('0')),
@@ -1736,11 +1745,17 @@ def _build_revenue_contract_workspace(instance):
         })
 
     invoice_groups = []
+    invoice_used = dict(plugin_models.RevenueInvoiceMapping.objects.filter(
+        invoice_line__invoice__in=invoices, status='active',
+    ).values('invoice_line__invoice_id').annotate(value=Sum('mapped_amount')).values_list('invoice_line__invoice_id', 'value'))
     for invoice in invoices:
         invoice_lines = invoice_lines_by_invoice.get(invoice.pk, [])
         invoice_groups.append({
             'invoice': invoice,
             'url': _url_for(invoice),
+            'contract_mapped_amount': sum((mapping.mapped_amount for mapping in invoice_mappings
+                                         if mapping.status == 'active' and mapping.invoice_line.invoice_id == invoice.pk), Decimal('0')),
+            'available_amount': invoice.amount - invoice_used.get(invoice.pk, Decimal('0')),
             'lines': [
                 {
                     'invoice_line': invoice_line,
@@ -1962,6 +1977,7 @@ def _build_revenue_contract_event_detail(chain_rows, params):
             'muted': 'text-bg-secondary',
         }.get(row.get('risk_level'), 'text-bg-secondary')
         row['detail_status_label'] = status_label
+        row['detail_risk_label'] = risk_labels.get(row.get('risk_level'), '未知')
         status_options[status_key] = status_label
 
     values = {
@@ -2108,37 +2124,32 @@ def _revenue_contract_context(request, instance):
     contract_type_profile = {
         'milestone': {
             'label': '\u9636\u6bb5\u6027', 'tone': 'blue', 'title': '\u6309\u91cc\u7a0b\u7891\u8ddf\u8e2a\u6536\u5165',
-            'description': '\u4ee5\u9a8c\u6536\u3001\u4ea4\u4ed8\u7b49\u5173\u952e\u8282\u70b9\u4e3a\u4e3b\u7ebf\uff0c\u805a\u7126\u5404\u9636\u6bb5\u5e94\u6536\u3001\u5f00\u7968\u548c\u56de\u6b3e\u5b8c\u6210\u60c5\u51b5\u3002',
             'calendar_title': '\u9636\u6bb5\u5e94\u6536\u8d26\u671f', 'focus_title': '\u9636\u6bb5\u6267\u884c\u6982\u89c8',
             'highlights': (('\u91cc\u7a0b\u7891', len(workspace['timeline']['nodes'])), ('\u5df2\u5b8c\u6210', workspace['timeline']['totals']['completed_nodes']), ('\u98ce\u9669\u8282\u70b9', workspace['timeline']['totals']['risk_nodes'])),
         },
         'recurring': {
             'label': '\u5468\u671f\u6027', 'tone': 'green', 'title': '\u6309\u8d26\u671f\u7ba1\u7406\u6301\u7eed\u6536\u5165',
-            'description': '\u4ee5\u6708\u3001\u5b63\u6216\u5e74\u5ea6\u8d26\u671f\u4e3a\u4e3b\u7ebf\uff0c\u4f18\u5148\u5173\u6ce8\u5e94\u6536\u751f\u6210\u8fde\u7eed\u6027\u548c\u5404\u671f\u56de\u6b3e\u60c5\u51b5\u3002',
             'calendar_title': '\u5468\u671f\u5e94\u6536\u65e5\u5386', 'focus_title': '\u5468\u671f\u6267\u884c\u6982\u89c8',
             'highlights': (('\u5df2\u751f\u6210\u8d26\u671f', workspace['calendar']['totals']['generated_months']), ('\u98ce\u9669\u8d26\u671f', workspace['calendar']['totals']['risk_months']), ('\u5e94\u6536\u56de\u6b3e\u7387', overview['receipt_rate'])),
         },
         'framework': {
             'label': '\u6846\u67b6', 'tone': 'purple', 'title': '\u4ece\u6846\u67b6\u989d\u5ea6\u5230\u9879\u76ee\u627f\u63a5',
-            'description': '\u4ee5\u5408\u540c\u603b\u989d\u548c\u9879\u76ee\u627f\u63a5\u4e3a\u4e3b\u7ebf\uff0c\u5173\u6ce8\u989d\u5ea6\u8f6c\u5316\u3001\u5408\u540c\u9879\u843d\u5730\u53ca\u5e94\u6536\u8986\u76d6\u3002',
             'calendar_title': '\u6846\u67b6\u5408\u540c\u8c03\u7528\u8d26\u671f', 'focus_title': '\u989d\u5ea6\u4e0e\u627f\u63a5\u6982\u89c8',
             'highlights': (('\u6846\u67b6\u989d\u5ea6', overview['contract_amount']), ('\u8ba2\u5355/\u5f00\u5de5\u5355', workspace['order_lanes']['order_count']), ('\u5e94\u6536\u8f6c\u5316', overview['receivable_rate'])),
         },
         'order': {
             'label': '\u8ba2\u5355', 'tone': 'cyan', 'title': '\u6309\u8ba2\u5355\u5c65\u7ea6\u8ddf\u8e2a\u6536\u5165',
-            'description': '\u4ee5\u5408\u540c\u9879\u548c\u5e94\u6536\u94fe\u8def\u4e3a\u4e3b\u7ebf\uff0c\u5feb\u901f\u6838\u5bf9\u8ba2\u5355\u5e94\u6536\u3001\u5f00\u7968\u4e0e\u56de\u6b3e\u3002',
             'calendar_title': '\u8ba2\u5355\u5c65\u7ea6\u8d26\u671f', 'focus_title': '\u8ba2\u5355\u5c65\u7ea6\u6982\u89c8',
             'highlights': (('\u8ba2\u5355/\u5f00\u5de5\u5355', workspace['order_lanes']['order_count']), ('\u5e94\u6536\u5408\u8ba1', overview['receivable_total']), ('\u56de\u6b3e\u5b8c\u6210', overview['receipt_rate'])),
         },
         'hybrid': {
             'label': '\u6df7\u5408', 'tone': 'orange', 'title': '\u534f\u540c\u7ba1\u7406\u9636\u6bb5\u4e0e\u5468\u671f\u6536\u5165',
-            'description': '\u540c\u65f6\u5448\u73b0\u91cc\u7a0b\u7891\u548c\u5468\u671f\u8d26\u671f\uff0c\u7edf\u4e00\u8ddf\u8e2a\u591a\u79cd\u8ba1\u8d39\u6a21\u5f0f\u4e0b\u7684\u5c65\u7ea6\u4e0e\u56de\u6b3e\u3002',
             'calendar_title': '\u6df7\u5408\u8ba1\u8d39\u8d26\u671f', 'focus_title': '\u6df7\u5408\u8ba1\u8d39\u6982\u89c8',
             'highlights': (('\u91cc\u7a0b\u7891', len(workspace['timeline']['nodes'])), ('\u5df2\u751f\u6210\u8d26\u671f', workspace['calendar']['totals']['generated_months']), ('\u5f85\u5904\u7406\u660e\u7ec6', overview['open_item_count'])),
         },
     }.get(instance.contract_type, {
         'label': instance.get_contract_type_display() or instance.contract_type or '\u672a\u5206\u7c7b', 'tone': 'slate', 'title': '\u6536\u5165\u5408\u540c\u6267\u884c\u6982\u89c8',
-        'description': '\u7edf\u4e00\u8ddf\u8e2a\u5408\u540c\u3001\u5e94\u6536\u3001\u5f00\u7968\u548c\u56de\u6b3e\u60c5\u51b5\u3002', 'calendar_title': '\u5e94\u6536\u8d26\u671f\u65e5\u5386', 'focus_title': '\u5408\u540c\u6267\u884c\u6982\u89c8',
+        'calendar_title': '\u5e94\u6536\u8d26\u671f\u65e5\u5386', 'focus_title': '\u5408\u540c\u6267\u884c\u6982\u89c8',
         'highlights': (('\u5408\u540c\u9879', overview['contract_line_count']), ('\u5e94\u6536\u5408\u8ba1', overview['receivable_total']), ('\u5e94\u6536\u56de\u6b3e\u7387', overview['receipt_rate'])),
     })
     return {
@@ -2158,6 +2169,68 @@ def _revenue_contract_context(request, instance):
         'revenue_contract_views': contract_views,
     }
 
+
+
+@register_model_view(plugin_models.RevenueContract, 'attachments', path='attachments')
+class RevenueContractAttachmentsView(generic.ObjectView):
+    queryset = plugin_models.RevenueContract.objects.all()
+    template_name = 'netbox_contract/revenue_contract_attachments.html'
+    tab = ViewTab(label='附件', weight=100)
+
+    def get_extra_context(self, request, instance):
+        return {'attachments': contract_attachment_rows(instance, request.user)}
+
+
+class RevenueContractAttachmentPreviewView(ObjectPermissionRequiredMixin, View):
+    queryset = plugin_models.RevenueContract.objects.all()
+
+    def get_required_permission(self):
+        return 'netbox_contract.view_revenuecontract'
+
+    def get(self, request, pk, attachment_pk):
+        contract = get_object_or_404(self.queryset.restrict(request.user, 'view'), pk=pk)
+        row = next((row for row in contract_attachment_rows(contract, request.user)
+                    if row['plugin_attachment_id'] == attachment_pk), None)
+        if row is None:
+            raise Http404
+        try:
+            file = row['file'].open('rb')
+        except FileNotFoundError as exc:
+            raise Http404('附件不存在。') from exc
+        response = FileResponse(file, filename=row['filename'],
+                                content_type=row['content_type'] or 'application/octet-stream',
+                                as_attachment=not row['can_preview'])
+        response['X-Frame-Options'] = 'SAMEORIGIN'
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class RevenueContractVersionAttachmentView(ObjectPermissionRequiredMixin, View):
+    queryset = plugin_models.RevenueContractVersion.objects.all()
+
+    def get_required_permission(self):
+        return 'netbox_contract.view_revenuecontractversion'
+
+    def get(self, request, pk):
+        version = get_object_or_404(self.queryset.restrict(request.user, 'view'), pk=pk)
+        if not version.attachment:
+            raise Http404('此记录未上传 PDF 附件。')
+        try:
+            attachment = version.attachment.open('rb')
+        except FileNotFoundError as exc:
+            raise Http404('PDF 附件不存在。') from exc
+        response = FileResponse(attachment, content_type='application/pdf', as_attachment=False,
+                                filename=version.attachment.name.rsplit('/', 1)[-1])
+        response['X-Frame-Options'] = 'SAMEORIGIN'
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+
+class RevenueOrderAttachmentView(RevenueContractVersionAttachmentView):
+    queryset = plugin_models.RevenueOrder.objects.all()
+
+    def get_required_permission(self):
+        return 'netbox_contract.view_revenueorder'
 
 
 class RevenueContractEventExportView(ObjectPermissionRequiredMixin, View):
@@ -2339,7 +2412,11 @@ def _revenue_project_context(request, instance):
 
 
 def _revenue_order_context(request, instance):
-    contract_lines = instance.contract_lines.all()
+    contract_lines = instance.contract_lines.all().prefetch_related('billing_rules')
+    rule_groups = [
+        {'contract_line': line, 'rule_sections': build_rule_detail_sections(line, line.billing_rules.all())}
+        for line in contract_lines
+    ]
     receivable_lines = plugin_models.RevenueReceivableLine.objects.filter(
         contract_line__revenue_order=instance
     )
@@ -2360,6 +2437,7 @@ def _revenue_order_context(request, instance):
         ],
         'revenue_related_panels': [
             _make_revenue_panel(request, '合同项', tables.RevenueContractLineListTable, contract_lines, ('revenue_order',)),
+            {'title': '计费规则', 'kind': 'billing_rules', 'rule_groups': rule_groups},
             _make_revenue_panel(request, '应收明细', tables.RevenueReceivableLineListTable, receivable_lines, ()),
         ],
     }
@@ -2464,6 +2542,7 @@ _REVENUE_CONTEXT_BUILDERS = {
 
 
 def _revenue_object_extra_context(self, request, instance):
+    from .status_badges import FIELD_STATUS_CHOICES, status_badge
     object_fields = []
     for field in instance._meta.fields:
         if isinstance(instance, plugin_models.RevenueBillingRule):
@@ -2498,6 +2577,8 @@ def _revenue_object_extra_context(self, request, instance):
             if isinstance(instance, plugin_models.RevenueProject) and field.name in ('project_type', 'status'):
                 from .project_badges import render_project_badge
                 value = render_project_badge(field.name, raw_value, value)
+            if field.name == 'status' or field.name in FIELD_STATUS_CHOICES:
+                value = status_badge(instance, field.name)
             if raw_value is not None and hasattr(raw_value, 'get_absolute_url'):
                 link = raw_value.get_absolute_url()
         except Exception:

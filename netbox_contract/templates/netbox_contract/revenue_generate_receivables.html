@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{% static 'netbox_contract/generation_calendar.css' %}">
 <div class="generation-page">
   <div class="d-flex justify-content-between align-items-start gap-3 mb-2">
-    <div><h1 class="h2">批量生成应收</h1><p class="text-body-secondary mb-0">{{ object }} · 按出账日期查看，先核对预览，再确认生成。</p></div>
+    <div><h1 class="h2">批量生成应收</h1><p class="text-body-secondary mb-0">{{ object }}</p></div>
     <a class="btn btn-sm btn-outline-secondary" href="{{ object.get_absolute_url }}">返回合同</a>
   </div>
   <div id="generation-request-error" class="alert alert-danger d-none" role="alert"></div>

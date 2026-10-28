@@ -79,7 +79,7 @@ def test_revenue_contract_status_badge_uses_choice_color():
         PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'revenue_contract.html'
     ).read_text(encoding='utf-8-sig')
 
-    assert '{% badge object.get_status_display bg_color=object.get_status_color %}' in template
+    assert '{% revenue_status_badge object %}' in template
     assert 'class="badge text-bg-secondary">{{ object.get_status_display' not in template
 
 

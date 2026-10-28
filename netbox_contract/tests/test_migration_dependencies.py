@@ -28,6 +28,18 @@ def get_dependencies(migration_name):
 
 
 class RevenueMigrationDependencyTest(unittest.TestCase):
+    def test_0066_preserves_balances_and_rejects_unrepresentable_adjustments(self):
+        script = MIGRATIONS_DIR.parents[1] / 'testing' / 'check_sla_schema.py'
+        scenarios = ['empty', 'populated'] + [
+            f'invalid-{model}-{kind}'
+            for model in ('Bill', 'Line') for kind in ('negative', 'increase', 'amount')
+        ]
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario):
+                result = subprocess.run([sys.executable, str(script), scenario],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_0060_updates_empty_project_schema(self):
         script = MIGRATIONS_DIR.parents[1] / 'testing' / 'check_project_status_migration.py'
         for scenario in ('empty',):
@@ -78,10 +90,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_revenue_migrations_are_schema_only():
+def test_revenue_migrations_are_schema_only_except_sla_balance_conversion():
     for path in MIGRATIONS_DIR.glob('*.py'):
         if not path.name[:4].isdigit() or int(path.name[:4]) < 48:
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'))
+        if path.name == '0066_sla_deduction_remove_adjustments.py':
+            conversions = [node for node in ast.walk(tree)
+                           if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                           and node.func.attr == 'RunPython']
+            assert len(conversions) == 1
+            assert isinstance(conversions[0].args[0], ast.Name)
+            assert conversions[0].args[0].id == 'preserve_receivable_net_amounts'
+            assert not any(isinstance(node, ast.Attribute) and node.attr == 'RunSQL'
+                           for node in ast.walk(tree))
+            continue
         assert not any(isinstance(node, ast.Attribute) and node.attr in ('RunPython', 'RunSQL')
                        for node in ast.walk(tree)), path.name

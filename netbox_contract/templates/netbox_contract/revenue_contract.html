@@ -1,6 +1,7 @@
 {% extends 'generic/object.html' %}
 {% load plugins %}
 {% load i18n %}
+{% load revenue_status %}
 
 {% block content %}
   {% with ws=revenue_contract_workspace overview=revenue_contract_workspace.overview profile=revenue_contract_type_profile detail=revenue_event_detail timeline=revenue_timeline display=revenue_contract_views %}
@@ -28,8 +29,10 @@
           <li><hr class="dropdown-divider"></li>
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}"><i class="mdi mdi-calculator me-1"></i> 批量生成应收 (向导)</a></li>
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable"><i class="mdi mdi-receipt-text-outline me-1"></i> 手工新增应收账单</a></li>
-          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenueinvoice_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-invoice"><i class="mdi mdi-file-document-edit-outline me-1"></i> 录入发票</a></li>
-          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuereceipt_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receipt"><i class="mdi mdi-cash-register me-1"></i> 登记回款</a></li>
+          {% if perms.netbox_contract.add_revenueinvoice and perms.netbox_contract.add_revenueinvoiceline and perms.netbox_contract.add_revenueinvoicemapping %}
+          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-invoice"><i class="mdi mdi-file-document-edit-outline me-1"></i> 新建并关联发票</a></li>{% endif %}
+          {% if perms.netbox_contract.add_revenuereceipt and perms.netbox_contract.add_revenuereceiptallocation %}
+          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-receipt"><i class="mdi mdi-cash-register me-1"></i> 登记并分配回款</a></li>{% endif %}
         </ul>
       </div>
     </div>
@@ -167,7 +170,7 @@
             </div>
             <div class="rev-contract-badges">
               <span class="rev-type-badge"><span>合同类型</span><span>{{ profile.label }}</span></span>
-              {% badge object.get_status_display bg_color=object.get_status_color %}
+              {% revenue_status_badge object %}
               <span class="btn-group dropdown ms-1">
                 <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontract_edit' pk=object.pk %}?return_url={{ request.path }}" title="编辑合同">
                   <i class="mdi mdi-pencil" aria-hidden="true"></i> 编辑
@@ -192,7 +195,6 @@
           <div class="rev-type-intro mb-3">
             <div class="rev-type-copy">
               <h6>{{ profile.title }}</h6>
-              <p>{{ profile.description }}</p>
               <div class="rev-type-meta">
                 <span>客户：{{ object.customer }}</span>
                 <span>合同期间：{{ object.start_date|date:"Y-m-d" }} — {{ object.end_date|date:"Y-m-d"|default:"长期" }}</span>
@@ -252,13 +254,15 @@
           <tr><th>回款</th><td>{{ overview.receipt_count }}</td></tr>
         </table>
       </div>
+      <div class="mt-3">
+        {% include 'inc/panels/tags.html' %}
+      </div>
     </div>
   </div>
 
   <div class="card mb-3" id="contract-structure">
     <div class="card-header">
       <h5 class="card-title mb-0">合同结构与条款</h5>
-      <div class="revenue-subtle">合同版本、承接项目及合同项收费规则</div>
     </div>
     <div class="card-body">
       <div class="row g-3 mb-4">
@@ -288,13 +292,14 @@
                       <td>{{ ver.get_change_type_display }}</td>
                       <td>{{ ver.start_date|date:"Y-m-d" }} {% if ver.end_date %}至 {{ ver.end_date|date:"Y-m-d" }}{% else %}至今{% endif %}</td>
                       <td>
-                        {% if ver.status == 'effective' %}
-                          <span class="badge text-bg-success">生效中</span>
-                        {% else %}
-                          <span class="badge text-bg-secondary">{{ ver.get_status_display }}</span>
-                        {% endif %}
+                        {% revenue_status_badge ver %}
                       </td>
                       <td class="text-end text-nowrap noprint">
+                        {% if ver.attachment %}
+                          <button type="button" class="btn btn-sm btn-outline-primary me-1" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenuecontractversion_attachment' pk=ver.pk %}" data-version-code="{{ ver.version_code }}" title="预览PDF附件" aria-label="预览PDF附件">
+                            <i class="mdi mdi-file-pdf-box" aria-hidden="true"></i>
+                          </button>
+                        {% endif %}
                         <span class="btn-group dropdown">
                           <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontractversion_edit' pk=ver.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑版本" aria-label="编辑版本">
                             <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -386,8 +391,13 @@
                   <td>{% if ord.project %}<a href="{{ ord.project.get_absolute_url }}">{{ ord.project }}</a>{% else %}-{% endif %}</td>
                   <td class="fw-bold">{{ ord.amount }}</td>
                   <td>{{ ord.start_date|date:"Y-m-d" }} {% if ord.end_date %}至 {{ ord.end_date|date:"Y-m-d" }}{% endif %}</td>
-                  <td><span class="badge text-bg-secondary">{{ ord.get_status_display }}</span></td>
+                  <td>{% revenue_status_badge ord %}</td>
                   <td class="text-end text-nowrap noprint">
+                    {% if ord.attachment %}
+                      <button type="button" class="btn btn-sm btn-outline-primary me-1" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenueorder_attachment' pk=ord.pk %}" data-pdf-title="订单/开工单 {{ ord.order_code }} · PDF 附件" title="预览PDF附件" aria-label="预览PDF附件">
+                        <i class="mdi mdi-file-pdf-box" aria-hidden="true"></i>
+                      </button>
+                    {% endif %}
                     <span class="btn-group dropdown">
                       <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueorder_edit' pk=ord.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑订单" aria-label="编辑订单">
                         <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -486,64 +496,7 @@
                         <i class="mdi mdi-plus-thick"></i> 为该项添加计费规则
                       </a>
                     </div>
-                    <div class="table-responsive">
-                      <table class="table table-sm table-hover mb-0 align-middle">
-                        <thead>
-                          <tr>
-                            <th>规则模式</th>
-                            <th>计费周期 / 应收日期</th>
-                            <th>结算方向</th>
-                            <th>账单生成日</th>
-                            <th>折算规则</th>
-                            <th>状态</th>
-                            <th class="text-end">操作</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {% for rule in group.rules %}
-                            <tr>
-                              <td><a href="{{ rule.get_absolute_url }}">{{ rule.get_rule_type_display }}</a>{% if rule.rule_type != 'recurring' %}<div class="small text-body-secondary">{{ rule.get_amount_method_display }}</div>{% endif %}</td>
-                              <td>
-                                {% if rule.rule_type == 'recurring' %}
-                                  {{ rule.get_billing_cycle_display }} · {{ rule.get_billing_cycle_mode_display }}
-                                {% else %}
-                                  {{ rule.receivable_date|date:"Y-m-d"|default:"待补日期" }}
-                                {% endif %}
-                              </td>
-                              <td>{{ rule.get_billing_direction_display|default:"-" }}</td>
-                              <td>{% if rule.bill_generation_day %}每月 {{ rule.bill_generation_day }} 日{% else %}-{% endif %}</td>
-                              <td>{{ rule.get_proration_rule_display }}</td>
-                              <td>
-                                {% if rule.status == 'effective' %}
-                                  <span class="badge text-bg-success">生效</span>
-                                {% else %}
-                                  <span class="badge text-bg-secondary">{{ rule.get_status_display }}</span>
-                                {% endif %}
-                              </td>
-                              <td class="text-end text-nowrap noprint">
-                                <span class="btn-group dropdown">
-                                  <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuebillingrule_edit' pk=rule.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑规则" aria-label="编辑规则">
-                                    <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                                  </a>
-                                  <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                                    <span class="visually-hidden">切换下拉菜单</span>
-                                  </a>
-                                  <ul class="dropdown-menu dropdown-menu-end">
-                                    <li>
-                                      <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuebillingrule_delete' pk=rule.pk %}?return_url={{ request.path }}%23contract-structure">
-                                        <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除规则
-                                      </a>
-                                    </li>
-                                  </ul>
-                                </span>
-                              </td>
-                            </tr>
-                          {% empty %}
-                            <tr><td colspan="7" class="text-muted text-center py-2">暂无计费规则，请点击右上角“为该项添加计费规则”</td></tr>
-                          {% endfor %}
-                        </tbody>
-                      </table>
-                    </div>
+                    {% include "netbox_contract/inc/revenue_rule_sections.html" with rule_return_anchor="contract-structure" %}
                   </div>
                 </td>
               </tr>
@@ -560,7 +513,6 @@
         <div class="card-header d-flex justify-content-between align-items-center">
           <div>
             <h6 class="card-title mb-0">应收批次与出账预测 ({{ ws.forecast_batches|length }})</h6>
-            <span class="text-muted small">由合同项与计费规则实时推算，涵盖未来预测、待补日期及待生成账单</span>
           </div>
           <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
             <i class="mdi mdi-calculator"></i> 出账预览与生成
@@ -597,15 +549,7 @@
                   <td>{{ b.due_date|date:"Y-m-d"|default:"待定" }}</td>
                   <td class="text-end fw-bold">{{ b.amount }}</td>
                   <td>
-                    {% if b.is_billable %}
-                      <span class="badge text-bg-success">待生成账单 (可出账)</span>
-                    {% elif b.status == 'pending_date' %}
-                      <span class="badge text-bg-warning">{{ b.skip_reason }}</span>
-                    {% elif b.is_future %}
-                      <span class="badge text-bg-info">未来应收 ({{ b.billing_period|default:"未到期" }})</span>
-                    {% else %}
-                      <span class="badge text-bg-secondary">{{ b.skip_reason|default:b.status }}</span>
-                    {% endif %}
+                    {% revenue_forecast_badge b %}
                   </td>
                 </tr>
               {% endfor %}
@@ -674,7 +618,7 @@
             </thead>
             <tbody>
               {% for row in detail.rows %}
-                <tr>
+                <tr data-receivable-id="{{ row.line.pk }}">
                   <td>{{ row.billing_period }}</td>
                   <td>{{ row.contract_line.project|default:"-" }}</td>
                   <td>{{ row.detail_order_label }}</td>
@@ -682,23 +626,18 @@
                   <td>
                     <a href="{{ row.bill_url }}">{{ row.bill.bill_code }}</a>
                     <div>
-                      {% if row.coordination_status == 'ready' %}
-                        <span class="badge text-bg-success"><i class="mdi mdi-check-circle-outline"></i> 已协调·可回款</span>
-                      {% elif row.coordination_status == 'disputed' %}
-                        <span class="badge text-bg-danger"><i class="mdi mdi-alert-circle-outline"></i> 客户争议</span>
-                      {% else %}
-                        <span class="badge text-bg-secondary">待协调</span>
-                      {% endif %}
+                      {% revenue_status_badge row.bill 'coordination_status' %}
                       {% if row.expected_pay_date %}<span class="revenue-subtle ms-1">预计: {{ row.expected_pay_date|date:"m-d" }}</span>{% endif %}
                     </div>
                   </td>
-                  <td><span class="badge {{ row.detail_badge_class }}">{{ row.detail_status_label }}</span><div class="revenue-subtle">{{ row.risk_level }}</div></td>
+                  <td>{% revenue_color_badge row.detail_status_label row.risk_level %}<div class="revenue-subtle">{{ row.detail_risk_label }}</div></td>
                   <td class="text-end">{{ row.net_amount }}</td>
                   <td class="text-end">{{ row.mapped_amount }}</td>
                   <td class="text-end">{{ row.receipted_amount }}</td>
                   <td class="text-end">{{ row.unreceived_amount }}</td>
                   <td>
                     <button type="button" class="btn btn-sm btn-outline-primary mb-1" data-bs-toggle="offcanvas" data-bs-target="#{{ row.event_dom_id }}" aria-controls="{{ row.event_dom_id }}">查看链路</button>
+                    <div class="d-flex flex-wrap gap-1 mb-1">{% include 'netbox_contract/inc/revenue_settlement_actions.html' %}</div>
                     {% for mapping in row.mappings %}
                       <div><a href="{{ mapping.invoice_url }}">{{ mapping.invoice }}</a> / &#26144;&#23556; {{ mapping.mapped_amount }} / &#22238;&#27454; {{ mapping.receipt_amount }}</div>
                     {% empty %}<span class="text-muted">&#26410;&#20851;&#32852;&#21457;&#31080;</span>{% endfor %}
@@ -747,13 +686,7 @@
                   <td><a href="{{ group.url }}">{{ group.bill.bill_code }}</a></td>
                   <td>{{ group.bill.billing_period }}</td>
                   <td>
-                    {% if group.bill.coordination_status == 'ready' %}
-                      <span class="badge text-bg-success"><i class="mdi mdi-check-circle-outline"></i> 已协调·可回款</span>
-                    {% elif group.bill.coordination_status == 'disputed' %}
-                      <span class="badge text-bg-danger"><i class="mdi mdi-alert-circle-outline"></i> 客户争议</span>
-                    {% else %}
-                      <span class="badge text-bg-secondary">待协调</span>
-                    {% endif %}
+                    {% revenue_status_badge group.bill 'coordination_status' %}
                     {% if group.bill.expected_pay_date %}<div class="revenue-subtle">预计: {{ group.bill.expected_pay_date|date:"Y-m-d" }}</div>{% endif %}
                   </td>
                   <td>{{ group.bill.sla_deduction }}</td>
@@ -764,6 +697,10 @@
                   <td>{{ group.unreceived_amount }}</td>
                   <td>{{ group.line_count }}</td>
                   <td class="text-end text-nowrap noprint">
+                    {% if group.bill.confirm_status == 'confirmed' %}
+                    {% if perms.netbox_contract.add_revenueinvoicemapping and group.unbilled_amount > 0 %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?bill={{ group.bill.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-receivable">关联发票</a>{% endif %}
+                    {% if perms.netbox_contract.add_revenuereceiptallocation and group.unreceived_amount > 0 %}<a class="btn btn-sm btn-outline-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?bill={{ group.bill.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-receivable">分配回款</a>{% endif %}
+                    {% elif group.bill.confirm_status == 'draft' %}<span class="text-muted small">确认账单后可关联</span>{% endif %}
                     <span class="btn-group dropdown">
                       <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuereceivablebill_edit' pk=group.bill.pk %}?return_url={{ request.path }}%23contract-receivable" title="编辑账单" aria-label="编辑账单">
                         <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -800,12 +737,12 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按发票组织 ({{ ws.invoice_groups|length }})</h5>
           <div class="d-flex gap-2">
-            <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenueinvoicemapping_add' %}?return_url={{ request.path }}%23contract-invoice">
-              <i class="mdi mdi-link-variant"></i> 关联核销应收
-            </a>
-            <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenueinvoice_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-invoice">
-              <i class="mdi mdi-plus-thick"></i> 新增发票
-            </a>
+            {% if perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
+              <i class="mdi mdi-link-variant"></i> 关联已有发票
+            </a>{% endif %}
+            {% if perms.netbox_contract.add_revenueinvoice and perms.netbox_contract.add_revenueinvoiceline and perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
+              <i class="mdi mdi-plus-thick"></i> 新建并关联发票
+            </a>{% endif %}
           </div>
         </div>
         <div class="table-responsive">
@@ -816,7 +753,8 @@
                 <th>开票日期</th>
                 <th>金额</th>
                 <th>明细数</th>
-                <th>已映射</th>
+                <th>本合同已关联</th>
+                <th>整张发票可用余额</th>
                 <th class="text-end">操作</th>
               </tr>
             </thead>
@@ -827,8 +765,10 @@
                   <td>{{ group.invoice.invoice_date|date:"Y-m-d" }}</td>
                   <td>{{ group.invoice.amount }}</td>
                   <td>{{ group.lines|length }}</td>
-                  <td>{% for line in group.lines %}{{ line.mapped_amount }}{% if not forloop.last %}<br>{% endif %}{% empty %}-{% endfor %}</td>
+                  <td>{{ group.contract_mapped_amount }}</td>
+                  <td>{{ group.available_amount }}</td>
                   <td class="text-end text-nowrap noprint">
+                    {% if perms.netbox_contract.add_revenueinvoicemapping and group.available_amount > 0 %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?source={{ group.invoice.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-invoice">继续关联应收</a>{% endif %}
                     <span class="btn-group dropdown">
                       <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueinvoice_edit' pk=group.invoice.pk %}?return_url={{ request.path }}%23contract-invoice" title="编辑发票" aria-label="编辑发票">
                         <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -847,7 +787,7 @@
                   </td>
                 </tr>
               {% empty %}
-                <tr><td colspan="6" class="text-muted text-center py-4">暂无发票</td></tr>
+                <tr><td colspan="7" class="text-muted text-center py-4">暂无关联本合同的发票；已登记的客户发票可通过“关联已有发票”选择。</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -858,12 +798,12 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按回款流水组织 ({{ ws.receipt_groups|length }})</h5>
           <div class="d-flex gap-2">
-            <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuereceiptallocation_add' %}?return_url={{ request.path }}%23contract-receipt">
-              <i class="mdi mdi-cash-refund"></i> 分配回款到本合同
-            </a>
-            <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuereceipt_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receipt">
-              <i class="mdi mdi-plus-thick"></i> 登记回款
-            </a>
+            {% if perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
+              <i class="mdi mdi-cash-refund"></i> 分配已有回款
+            </a>{% endif %}
+            {% if perms.netbox_contract.add_revenuereceipt and perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
+              <i class="mdi mdi-plus-thick"></i> 登记并分配回款
+            </a>{% endif %}
           </div>
         </div>
         <div class="table-responsive">
@@ -874,7 +814,7 @@
                 <th>到账日期</th>
                 <th>到账金额</th>
                 <th>本合同已分配</th>
-                <th>未分配</th>
+                <th>整笔流水可用余额</th>
                 <th>分配数</th>
                 <th class="text-end">操作</th>
               </tr>
@@ -889,6 +829,7 @@
                   <td>{{ group.receipt.unallocated_amount }}</td>
                   <td>{{ group.allocation_count }}</td>
                   <td class="text-end text-nowrap noprint">
+                    {% if perms.netbox_contract.add_revenuereceiptallocation and group.receipt.unallocated_amount > 0 %}<a class="btn btn-sm btn-outline-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?source={{ group.receipt.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-receipt">继续分配</a>{% endif %}
                     <span class="btn-group dropdown">
                       <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuereceipt_edit' pk=group.receipt.pk %}?return_url={{ request.path }}%23contract-receipt" title="编辑回款" aria-label="编辑回款">
                         <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -907,7 +848,7 @@
                   </td>
                 </tr>
               {% empty %}
-                <tr><td colspan="7" class="text-muted text-center py-4">暂无回款</td></tr>
+                <tr><td colspan="7" class="text-muted text-center py-4">暂无分配到本合同的回款；已登记的客户回款可通过“分配已有回款”选择。</td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -987,15 +928,7 @@
               <div class="col-md-3">
                 <div class="text-muted small">同步状态</div>
                 <div>
-                  {% if object.sync_status == 'synced' %}
-                    <span class="badge text-bg-success">已同步</span>
-                  {% elif object.sync_status == 'failed' %}
-                    <span class="badge text-bg-danger">同步失败</span>
-                  {% elif object.sync_status == 'pending' %}
-                    <span class="badge text-bg-warning">待同步</span>
-                  {% else %}
-                    <span class="badge text-bg-secondary">{{ object.get_sync_status_display|default:"未同步" }}</span>
-                  {% endif %}
+                  {% revenue_status_badge object 'sync_status' %}
                 </div>
               </div>
               <div class="col-md-3">
@@ -1031,7 +964,7 @@
     </div>
     <div class="offcanvas-body">
       <div class="d-flex justify-content-between align-items-center mb-3">
-        <span class="badge text-bg-secondary">{{ row.collection_status_label }}</span>
+        {% revenue_color_badge row.collection_status_label row.risk_level %}
         <span class="revenue-subtle">{{ row.event_key }}</span>
       </div>
 
@@ -1072,7 +1005,7 @@
             <thead><tr><th>发票</th><th class="text-end">映射</th><th class="text-end">关联回款</th><th>状态</th></tr></thead>
             <tbody>
               {% for mapping in row.mappings %}
-              <tr><td><a href="{{ mapping.invoice_url }}">{{ mapping.invoice }}</a></td><td class="text-end">{{ mapping.mapped_amount }}</td><td class="text-end">{{ mapping.receipt_amount }}</td><td>{{ mapping.mapping.get_status_display }}</td></tr>
+              <tr><td><a href="{{ mapping.invoice_url }}">{{ mapping.invoice }}</a></td><td class="text-end">{{ mapping.mapped_amount }}</td><td class="text-end">{{ mapping.receipt_amount }}</td><td>{% revenue_status_badge mapping.mapping %}</td></tr>
               {% empty %}<tr><td colspan="4" class="text-muted">尚未关联发票</td></tr>{% endfor %}
             </tbody>
           </table>
@@ -1086,7 +1019,7 @@
             <thead><tr><th>银行流水</th><th>到账日期</th><th class="text-end">分配金额</th><th>状态</th></tr></thead>
             <tbody>
               {% for allocation in row.receipt_allocations %}
-              <tr><td><a href="{{ allocation.receipt.get_absolute_url }}">{{ allocation.receipt.bank_flow_no }}</a></td><td>{{ allocation.receipt.receipt_date|date:"Y-m-d" }}</td><td class="text-end">{{ allocation.allocated_amount }}</td><td>{{ allocation.get_status_display }}</td></tr>
+              <tr><td><a href="{{ allocation.receipt.get_absolute_url }}">{{ allocation.receipt.bank_flow_no }}</a></td><td>{{ allocation.receipt.receipt_date|date:"Y-m-d" }}</td><td class="text-end">{{ allocation.allocated_amount }}</td><td>{% revenue_status_badge allocation %}</td></tr>
               {% empty %}<tr><td colspan="4" class="text-muted">尚未分配回款</td></tr>{% endfor %}
             </tbody>
           </table>
@@ -1094,6 +1027,7 @@
       </div>
     </div>
     <div class="offcanvas-footer border-top p-3 d-flex gap-2 justify-content-end">
+      {% include 'netbox_contract/inc/revenue_settlement_actions.html' %}
       <a class="btn btn-outline-secondary" href="{{ row.bill_url }}">打开账单</a>
       <a class="btn btn-primary" href="{{ row.line_url }}">打开应收明细</a>
     </div>
@@ -1103,6 +1037,16 @@
 
   <script>
     document.addEventListener('DOMContentLoaded', function() {
+      var settledLine = new URLSearchParams(window.location.search).get('settlement_line');
+      if (settledLine && /^\d+$/.test(settledLine)) {
+        var settledRow = document.querySelector('[data-receivable-id="' + settledLine + '"]');
+        if (settledRow) {
+          settledRow.classList.add('table-success');
+          if (window.location.hash === '#contract-chain') {
+            setTimeout(function() { settledRow.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 200);
+          }
+        }
+      }
       if (window.location.hash) {
         var hash = window.location.hash;
         var targetTab = document.querySelector('a[data-bs-toggle="tab"][href="' + hash + '"]');
@@ -1123,7 +1067,7 @@
   </script>
 
   {% include 'inc/panels/custom_fields.html' %}
-  {% include 'inc/panels/tags.html' %}
+  {% include 'netbox_contract/inc/revenue_version_pdf_modal.html' %}
   {% plugin_left_page object %}
   {% plugin_right_page object %}
   {% plugin_full_width_page object %}

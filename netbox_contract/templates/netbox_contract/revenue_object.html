@@ -52,7 +52,21 @@
       <div class="col col-md-12">
         <div class="card">
           <h5 class="card-header">{{ panel.title }}</h5>
+          {% if panel.kind == 'billing_rules' %}
+            {% for group in panel.rule_groups %}
+              <div class="card-header d-flex justify-content-between align-items-center py-2">
+                <a class="fw-bold small" href="{{ group.contract_line.get_absolute_url }}">{{ group.contract_line.charge_item }}</a>
+                <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}">
+                  <i class="mdi mdi-plus" aria-hidden="true"></i> 添加计费规则
+                </a>
+              </div>
+              {% include 'netbox_contract/inc/revenue_rule_sections.html' with rule_return_anchor='' %}
+            {% empty %}
+              <div class="text-muted text-center py-3">暂无关联合同项，请先关联合同项后配置计费规则</div>
+            {% endfor %}
+          {% else %}
           {% render_table panel.table %}
+          {% endif %}
         </div>
       </div>
     </div>

@@ -778,6 +778,7 @@ class RevenueModelForm(NetBoxModelForm):
         super().__init__(*args, **kwargs)
         self._localize_framework_labels()
         for field in self.fields.values():
+            field.help_text = ''
             if (isinstance(field, forms.DateField)
                     and not isinstance(field, forms.DateTimeField)
                     and not field.widget.is_hidden):
@@ -793,6 +794,15 @@ class RevenueModelForm(NetBoxModelForm):
         changelog_field = self.fields.get('changelog_message')
         if changelog_field is not None:
             changelog_field.label = _('变更说明')
+        for name, label in (('tags', '标签'), ('comments', '备注')):
+            field = self.fields.get(name)
+            if field is not None:
+                field.label = _(label)
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.ClearableFileInput):
+                field.widget.initial_text = '当前附件'
+                field.widget.input_text = '更换附件'
+                field.widget.clear_checkbox_label = '清除附件'
 
 
 _REVENUE_FORM_FIELDS = {
@@ -816,11 +826,11 @@ _REVENUE_FORM_FIELDS = {
     RevenueContractProject: ('contract', 'project', 'tags'),
     RevenueOrder: (
         'order_code', 'contract', 'project', 'name', 'amount', 'start_date',
-        'end_date', 'status', 'source_system', 'external_id', 'tags',
+        'end_date', 'status', 'source_system', 'external_id', 'attachment_name', 'attachment', 'tags',
     ),
     RevenueContractVersion: (
         'contract', 'version_code', 'change_type', 'start_date', 'end_date',
-        'status', 'tags',
+        'status', 'attachment_name', 'attachment', 'tags',
     ),
     RevenueContractLine: (
         'contract', 'contract_version', 'project', 'revenue_order',
@@ -1128,6 +1138,7 @@ class RevenueContractVersionForm(RevenueModelForm):
     class Meta:
         model = RevenueContractVersion
         fields = _REVENUE_FORM_FIELDS[RevenueContractVersion]
+        widgets = {'attachment': forms.ClearableFileInput(attrs={'accept': '.pdf,application/pdf'})}
 
 
 class RevenueContractProjectForm(RevenueModelForm):
@@ -1159,6 +1170,7 @@ class RevenueOrderForm(RevenueModelForm):
     class Meta:
         model = RevenueOrder
         fields = _REVENUE_FORM_FIELDS[RevenueOrder]
+        widgets = {'attachment': forms.ClearableFileInput(attrs={'accept': '.pdf,application/pdf'})}
 
 
 class RevenueContractLineForm(RevenueModelForm):
@@ -1184,7 +1196,6 @@ class RevenueContractLineForm(RevenueModelForm):
         },
         required=False,
         label='订单/开工单',
-        help_text='仅显示所选合同及项目下的订单。',
     )
 
     class Meta:
@@ -1240,11 +1251,6 @@ class RevenueBillingRuleForm(RevenueModelForm):
         ):
             if not self.initial.get(name):
                 self.initial[name] = default
-        self.fields['billing_cycle_mode'].help_text = '对日模式以规则生效起始日为锚点，留空时使用合同项起始日；短月取月末，后续恢复原日期。'
-        self.fields['unit_price'].help_text = '可选；留空时使用合同项单价。'
-        self.fields['quantity'].help_text = '可选；留空时使用合同项数量。'
-        self.fields['bill_generation_day'].help_text = '周期性计费必填；月末出账时仍需填写，出账日期以月末为准。'
-        self.fields['receivable_date'].help_text = '当天及之后可手动生成应收；分期收款请设置多条规则。'
         # 允许从 GET 参数中基于 contract_line 自动反推 contract_version
         initial_line = self.initial.get('contract_line')
         if initial_line and not self.initial.get('contract_version'):

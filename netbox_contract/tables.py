@@ -774,10 +774,15 @@ def _apply_revenue_datetime_formats():
 
 
 def _apply_revenue_display_renderers():
+    from .status_badges import FIELD_STATUS_CHOICES, make_status_renderer
     display_fields = set(REVENUE_DISPLAY_VALUE_MAP) | REVENUE_BOOLEAN_FIELDS
     for table in REVENUE_TABLES:
         model = table.Meta.model
         for column_name, column in table.base_columns.items():
+            if column_name == 'status' or column_name in FIELD_STATUS_CHOICES:
+                column.render = make_status_renderer(column_name)
+                column.value = make_status_renderer(column_name, plain=True)
+                continue
             if column_name in display_fields:
                 column.render = make_revenue_display_renderer(column_name)
                 continue

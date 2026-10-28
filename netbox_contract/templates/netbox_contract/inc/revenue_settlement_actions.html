@@ -1,0 +1,13 @@
+{% if row.line.status == 'active' and row.bill.confirm_status == 'confirmed' %}
+  {% if perms.netbox_contract.add_revenueinvoicemapping %}
+    {% if row.uninvoiced_amount > 0 %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain">关联发票</a>
+    {% else %}<span class="text-muted small">已足额关联发票</span>{% endif %}
+  {% endif %}
+  {% if perms.netbox_contract.add_revenuereceiptallocation %}
+    {% if row.unreceived_amount > 0 %}<a class="btn btn-sm btn-outline-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain">分配回款</a>
+    {% else %}<span class="text-muted small">已收齐</span>{% endif %}
+  {% endif %}
+{% elif row.bill.confirm_status == 'draft' %}
+  <span class="text-muted small">账单确认后可关联发票、分配回款</span>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ row.bill_url }}">查看并确认账单</a>
+{% else %}<span class="text-muted small">应收已作废</span>{% endif %}

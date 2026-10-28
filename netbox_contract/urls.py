@@ -326,12 +326,17 @@ urlpatterns = [
 ]
 
 urlpatterns += [
+    path('revenue/contracts/<int:pk>/attachments/', views.RevenueContractAttachmentsView.as_view(), name='revenuecontract_attachments'),
+    path('revenue/contracts/<int:pk>/attachments/<int:attachment_pk>/preview/', views.RevenueContractAttachmentPreviewView.as_view(), name='revenuecontract_attachment_preview'),
+    path('revenue/orders/<int:pk>/attachment/', views.RevenueOrderAttachmentView.as_view(), name='revenueorder_attachment'),
+    path('revenue/contract-versions/<int:pk>/attachment/', views.RevenueContractVersionAttachmentView.as_view(), name='revenuecontractversion_attachment'),
     path('revenue/customers/edit/', views.RevenueCustomerBulkEditView.as_view(), name='revenuecustomer_bulk_edit'),
     path('revenue/customers/rename/', views.RevenueCustomerBulkRenameView.as_view(), name='revenuecustomer_bulk_rename'),
     path('revenue/projects/edit/', views.RevenueProjectBulkEditView.as_view(), name='revenueproject_bulk_edit'),
     path('revenue/projects/rename/', views.RevenueProjectBulkRenameView.as_view(), name='revenueproject_bulk_rename'),
     path('revenue/receivables/overview/', views.RevenueReceivableOverviewView.as_view(), name='revenuereceivable_overview'),
     path('revenue/contracts/<int:pk>/generate-receivables/', views.RevenueContractGenerateReceivablesView.as_view(), name='revenuecontract_generate_receivables'),
+    path('revenue/contracts/<int:pk>/settlement/<str:kind>/', views.RevenueContractSettlementView.as_view(), name='revenuecontract_settlement'),
     path('revenue/contracts/<int:pk>/events/export/', views.RevenueContractEventExportView.as_view(), name='revenuecontract_event_export'),
     path('revenue/contracts/<int:pk>/visual/', views.RevenueContractVisualView.as_view(), name='revenuecontract_visual'),
     path('revenue/contracts/<int:pk>/executive/', views.RevenueContractExecutiveView.as_view(), name='revenuecontract_executive'),

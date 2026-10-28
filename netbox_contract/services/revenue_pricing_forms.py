@@ -45,7 +45,6 @@ def configure_line_form(form):
         form.fields[name].widget.attrs['data-pricing-required'] = 'true'
     form.fields['agreed_amount'].widget.attrs['data-pricing-required'] = 'true'
     form.fields['charge_item'].label = '合同项名称'
-    form.fields['pricing_mode'].help_text = '阶段工程选固定总价；周期性收费选单价数量；混合合同分合同项配置。'
 
 
 def configure_rule_form(form):
@@ -67,4 +66,3 @@ def configure_rule_form(form):
     _conditional(form, 'milestone_percentage', ('percentage',), required=method == 'percentage')
     for name in ('unit_price', 'quantity'):
         _conditional(form, name, ('recurring',))
-    field.help_text = '每条规则对应一笔金额和一个应收日期；分期收款请设置多条规则。'

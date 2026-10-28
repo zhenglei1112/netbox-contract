@@ -32,7 +32,8 @@ settings.configure(
                         '<link rel="stylesheet" href="/static/netbox.css"><title>{% block title %}{% endblock %}'
                         '</title></head><body class="p-3">{% block content %}{% endblock %}</body></html>',
                     }), 'django.template.loaders.filesystem.Loader',
-                ], 'libraries': {'humanize': 'django.contrib.humanize.templatetags.humanize'},
+                ], 'libraries': {'humanize': 'django.contrib.humanize.templatetags.humanize',
+                                 'revenue_status': 'netbox_contract.templatetags.revenue_status'},
                             'context_processors': ['django.template.context_processors.request']}}],
 )
 django.setup()
@@ -54,6 +55,13 @@ from django.views import View  # noqa: E402
 package = ModuleType('netbox_contract')
 package.__path__ = [str(ROOT / 'netbox_contract')]
 sys.modules['netbox_contract'] = package
+choice_module = ModuleType('netbox_contract.models')
+choice_module.__dict__.update(ChoiceSet=object, _=lambda value: value)
+for choice_node in ast.parse((ROOT / 'netbox_contract/models.py').read_text(encoding='utf-8')).body:
+    if isinstance(choice_node, ast.ClassDef) and choice_node.name.startswith('Revenue') and choice_node.name.endswith('Choices'):
+        exec(compile(ast.Module(body=[choice_node], type_ignores=[]), '<production-choice>', 'exec'), choice_module.__dict__)
+sys.modules['netbox_contract.models'] = choice_module
+package.models = choice_module
 from netbox_contract.services.revenue_generation_calendar import (  # noqa: E402
     build_generation_calendar, generation_fingerprint, select_generation_range,
 )

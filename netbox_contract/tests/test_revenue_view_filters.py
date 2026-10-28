@@ -21,7 +21,7 @@ def test_recurring_timeline_profile_defaults_to_attention():
     assert profile['default_filter'] == 'attention'
     assert profile['filters'][0] == ('attention', '需关注')
     assert profile['title'] == '近期应收动态'
-    assert '未来30天' in profile['description']
+    assert profile['description'] == ''
     assert profile['summary_label'] == '当前筛选汇总'
     assert '切换到“全部”' in profile['empty_filter_message']
 

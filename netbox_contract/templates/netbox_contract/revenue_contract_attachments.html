@@ -1,0 +1,34 @@
+{% extends 'generic/object.html' %}
+
+{% block content %}
+<div class="card">
+  <h5 class="card-header">附件 ({{ attachments|length }})</h5>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>来源类型</th><th>所属记录</th><th>名称</th><th>文件名</th><th class="text-end">操作</th></tr></thead>
+      <tbody>
+        {% for item in attachments %}
+          <tr>
+            <td>{{ item.source_type }}</td>
+            <td><a href="{{ item.source_url }}">{{ item.source }}</a></td>
+            <td>{{ item.name }}</td>
+            <td>{{ item.filename }}</td>
+            <td class="text-end">
+              {% if item.can_preview %}
+                <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{{ item.preview_url }}" data-pdf-title="{{ item.source_type }} {{ item.source }} · {{ item.filename }}" title="预览附件" aria-label="预览附件">
+                  <i class="mdi mdi-eye-outline" aria-hidden="true"></i> 预览
+                </button>
+              {% else %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ item.preview_url }}"><i class="mdi mdi-download" aria-hidden="true"></i> 下载</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5" class="text-center text-muted py-4">暂无附件</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% include 'netbox_contract/inc/revenue_version_pdf_modal.html' %}
+{% endblock %}

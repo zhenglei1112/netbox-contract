@@ -1,4 +1,4 @@
-{% load humanize %}
+{% load humanize revenue_status %}
 <form method="post" id="generation-calendar-form">
   {% csrf_token %}
   <input type="hidden" name="month" value="{{ selection.month|default:selection.start.month }}">
@@ -29,7 +29,6 @@
           <span class="text-warning-emphasis">● 未生成</span><span class="text-body-secondary">○ 无应收</span>
         </div>
       </div>
-      <p class="generation-hint small text-body-secondary">点击月份选择范围。按季度自动选择三个月，按年选择全年；未来未到期的应收仅展示，不提前生成。</p>
       <div class="generation-months">
         {% for month in calendar.months %}
           <a href="{{ month.url }}" class="generation-month{% if month.selected %} is-selected{% endif %}" data-calendar-month="{{ month.month }}" aria-label="{{ selection.year }}年{{ month.month }}月{% if month.selected %}，已选中{% endif %}"{% if month.selected %} aria-current="true"{% endif %}>
@@ -68,7 +67,7 @@
           <tbody>
             {% for row in preview.rows %}
               <tr>
-                <td><span class="badge {% if row.calendar_state == 'generated' %}text-bg-success{% elif row.will_create %}text-bg-primary{% else %}text-bg-warning{% endif %}">{{ row.status_label }}</span>{% if row.calendar_state == 'generated' %}<div class="small text-body-secondary mt-1">{% if row.confirm_status == 'confirmed' %}已确认{% else %}草稿{% endif %}</div>{% endif %}</td>
+                <td>{% revenue_preview_badge row %}</td>
                 <td>{{ row.contract_line }}<div class="small text-body-secondary">{{ row.rule|default:"手工应收" }}</div></td>
                 <td class="text-nowrap">{{ row.period_start|date:"Y-m-d"|default:"—" }}<br>{{ row.period_end|date:"Y-m-d"|default:"—" }}</td>
                 <td class="text-nowrap">{{ row.receivable_date|date:"Y-m-d" }}</td><td class="text-nowrap">{{ row.due_date|date:"Y-m-d" }}</td>

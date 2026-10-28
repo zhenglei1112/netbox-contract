@@ -22,6 +22,7 @@ from utilities.fields import ColorField
 from virtualization.choices import VirtualMachineStatusChoices
 
 from .services.revenue_pricing import AMOUNT_METHOD_CHOICES, PRICING_CHOICES, line_amount
+from .validators import validate_pdf_attachment
 
 User = get_user_model()
 
@@ -877,6 +878,19 @@ class RevenueContract(ContractBaseModel):
     def __str__(self):
         return f'{self.name}-{self.contract_code}'
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            return super().save(*args, **kwargs)
+        from django.db import router
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            result = super().save(*args, **kwargs)
+            RevenueContractVersion.objects.using(using).create(
+                contract=self, version_code='初始版本', change_type='original',
+                start_date=self.start_date, end_date=self.end_date, status='effective',
+            )
+        return result
+
     def get_absolute_url(self):
         return reverse('plugins:netbox_contract:revenuecontract', args=[self.pk])
 
@@ -902,6 +916,11 @@ class RevenueContractProject(ContractBaseModel):
 
 class RevenueOrder(ContractBaseModel):
     order_code = models.CharField(max_length=100)
+    attachment_name = models.CharField(max_length=255, blank=True, default='', verbose_name=_('附件名称'))
+    attachment = models.FileField(
+        upload_to='netbox_contract/revenue_orders/%Y/%m/', max_length=255, blank=True,
+        validators=[validate_pdf_attachment], verbose_name=_('PDF附件'),
+    )
     contract = models.ForeignKey(RevenueContract, on_delete=models.CASCADE, related_name='orders')
     project = models.ForeignKey(RevenueProject, on_delete=models.PROTECT, related_name='revenue_orders')
     name = models.CharField(max_length=200, blank=True)
@@ -943,12 +962,18 @@ class RevenueOrder(ContractBaseModel):
         return reverse('plugins:netbox_contract:revenueorder', args=[self.pk])
 
 class RevenueContractVersion(ContractBaseModel):
+    attachment_name = models.CharField(max_length=255, blank=True, default='', verbose_name=_('附件名称'))
     contract = models.ForeignKey(RevenueContract, on_delete=models.CASCADE, related_name='versions')
     version_code = models.CharField(max_length=50)
     change_type = models.CharField(max_length=50, choices=RevenueVersionTypeChoices)
     start_date = models.DateField()
     end_date = models.DateField(blank=True, null=True)
     status = models.CharField(max_length=50, choices=RevenueApprovalStatusChoices)
+    attachment = models.FileField(
+        upload_to='netbox_contract/revenue_versions/%Y/%m/', max_length=255, blank=True,
+        validators=[validate_pdf_attachment], verbose_name=_('PDF附件'),
+        help_text=_('上传此合同版本的 PDF 文件，可在合同详情页预览。'),
+    )
 
     class Meta:
         ordering = ('contract', 'start_date')
@@ -1363,6 +1388,19 @@ class RevenueReceivableLine(ContractBaseModel):
     def get_absolute_url(self):
         return reverse('plugins:netbox_contract:revenuereceivableline', args=[self.pk])
 
+class RevenueSettlementOperation(models.Model):
+    """Durable replay protection for a contract settlement form submission."""
+
+    id = models.BigAutoField(primary_key=True)
+    key = models.CharField(max_length=64, unique=True)
+    contract = models.ForeignKey(RevenueContract, on_delete=models.CASCADE, related_name='+')
+    result = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+
+
 class RevenueInvoice(ContractBaseModel):
     invoice_code = models.CharField(max_length=100, unique=True)
     customer = models.ForeignKey(RevenueCustomer, on_delete=models.PROTECT, related_name='revenue_invoices')
@@ -1455,6 +1493,20 @@ class RevenueInvoiceMapping(ContractBaseModel):
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
+            # Serialize shared invoice capacity across contracts and entry points.
+            old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
+            target_ids = {self.receivable_line_id}
+            source_ids = {self.invoice_line_id}
+            if old:
+                target_ids.add(old.receivable_line_id)
+                source_ids.add(old.invoice_line_id)
+            contract_ids = RevenueReceivableLine.objects.filter(pk__in=target_ids).values_list('bill__contract_id', flat=True)
+            list(RevenueContract.objects.select_for_update().filter(pk__in=contract_ids).order_by('pk'))
+            invoice_ids = RevenueInvoiceLine.objects.filter(pk__in=source_ids).values_list('invoice_id', flat=True)
+            list(RevenueInvoice.objects.select_for_update().filter(pk__in=invoice_ids).order_by('pk'))
+            list(RevenueInvoiceLine.objects.select_for_update().filter(pk__in=source_ids).order_by('pk'))
+            bill_ids = RevenueReceivableLine.objects.filter(pk__in=target_ids).values_list('bill_id', flat=True)
+            list(RevenueReceivableBill.objects.select_for_update().filter(pk__in=bill_ids).order_by('pk'))
             if self.status == 'active' and self.receivable_line_id:
                 line = RevenueReceivableLine.objects.select_for_update().select_related('bill').get(pk=self.receivable_line_id)
                 self.receivable_line = line
@@ -1572,6 +1624,16 @@ class RevenueReceiptAllocation(ContractBaseModel):
         if self.pk:
             previous = RevenueReceiptAllocation.objects.filter(pk=self.pk).first()
         with transaction.atomic():
+            target_ids = {self.receivable_line_id}
+            receipt_ids = {self.receipt_id}
+            if previous:
+                target_ids.add(previous.receivable_line_id)
+                receipt_ids.add(previous.receipt_id)
+            contract_ids = RevenueReceivableLine.objects.filter(pk__in=target_ids).values_list('bill__contract_id', flat=True)
+            list(RevenueContract.objects.select_for_update().filter(pk__in=contract_ids).order_by('pk'))
+            list(RevenueReceipt.objects.select_for_update().filter(pk__in=receipt_ids).order_by('pk'))
+            bill_ids = RevenueReceivableLine.objects.filter(pk__in=target_ids).values_list('bill_id', flat=True)
+            list(RevenueReceivableBill.objects.select_for_update().filter(pk__in=bill_ids).order_by('pk'))
             if self.status == 'active' and self.receivable_line_id:
                 line = RevenueReceivableLine.objects.select_for_update().select_related('bill').get(pk=self.receivable_line_id)
                 self.receivable_line = line

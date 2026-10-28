@@ -1,0 +1,9 @@
+<div class="border rounded p-3 mb-3" data-form-row>
+  <div class="d-flex justify-content-between mb-2"><strong>#{{ number }}</strong>
+    <label class="text-muted">{{ form.DELETE }} 删除此行</label></div>
+  {{ form.non_field_errors }}
+  <div class="row">{% for field in form %}{% if field.name != 'DELETE' %}
+    <div class="{% if field.name == 'receivable_line' %}col-12{% else %}col-md-6{% endif %} mb-2">
+      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
+    </div>{% endif %}{% endfor %}</div>
+</div>

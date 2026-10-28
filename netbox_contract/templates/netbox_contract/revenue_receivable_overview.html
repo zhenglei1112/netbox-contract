@@ -92,14 +92,13 @@
           <div class="rev-portfolio-kpi"><div class="label">截至期末未收余额</div><div class="value">{{ revenue_fiscal.totals.closing|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">其中：逾期未收</div><div class="value text-danger">{{ revenue_fiscal.totals.overdue|floatformat:2|intcomma }}</div></div>
         </div>
-        <p class="rev-portfolio-subtle mt-3 mb-0">年初未收 + 本年新增 − 本年SLA扣款 − 本年回款 = 期末未收。新增按应收日期、回款按到账日期统计，仅含有效应收分配（含收回往年欠款）。已收清仍计入年度新增与回款。历史年份按当前有效记录重算。</p>
       </div>
     </div>
 
     {% include 'netbox_contract/revenue_fiscal_details.html' %}
     {% else %}
     <div class="card mb-3">
-      <div class="card-header"><div><h3 class="card-title mb-0">当前催收与预测</h3><div class="rev-portfolio-subtle">截至 {{ portfolio.as_of_date|date:"Y-m-d" }} · 覆盖全部年份的当前欠款与滚动预测</div></div></div>
+      <div class="card-header"><div><h3 class="card-title mb-0">当前催收与预测</h3><div class="rev-portfolio-subtle">截至 {{ portfolio.as_of_date|date:"Y-m-d" }}</div></div></div>
       <div class="card-body">
         <div class="rev-portfolio-kpis">
           <div class="rev-portfolio-kpi"><div class="label">当前未收余额</div><div class="value">{{ portfolio.totals.open_receivable|floatformat:2|intcomma }}</div></div>
@@ -116,7 +115,6 @@
       <div class="card-header">
         <div>
           <h3 class="card-title mb-0">未来应收时间带</h3>
-          <div class="rev-portfolio-subtle">区间互不重叠；待条件触发的计划不填虚假日期</div>
         </div>
       </div>
       <div class="card-body">

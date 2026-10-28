@@ -61,9 +61,9 @@ def fixtures():
         business_owner='business',
         source_system='REVENUE_SYS',
     )
-    version = RevenueContractVersion.objects.create(
-        contract=contract, version_code='V1', change_type='original', start_date=date(2020, 1, 1), status='effective'
-    )
+    version = contract.versions.get(version_code='初始版本')
+    version.version_code = 'V1'
+    version.save(update_fields=['version_code'])
     line = RevenueContractLine.objects.create(
         contract=contract,
         contract_version=version,
