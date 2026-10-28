@@ -1,0 +1,22 @@
+{% load static %}
+<style>
+  .revenue-project-badge {
+    background-color: var(--rp-badge-bg);
+    color: var(--rp-badge-fg);
+  }
+  {% for tone, palette in project_badge_palettes.items %}
+  .revenue-project-badge--{{ tone }} {
+    --rp-badge-bg: {{ palette.light.0 }};
+    --rp-badge-fg: {{ palette.light.1 }};
+  }
+  [data-bs-theme="dark"] .revenue-project-badge--{{ tone }} {
+    --rp-badge-bg: {{ palette.dark.0 }};
+    --rp-badge-fg: {{ palette.dark.1 }};
+  }
+  {% endfor %}
+  @media (forced-colors: active) {
+    .revenue-project-badge { background-color: Canvas; color: CanvasText; }
+  }
+</style>
+{{ project_choice_tones|json_script:"revenue-project-choice-tones" }}
+<script src="{% static 'netbox_contract/project_badges.js' %}" defer></script>

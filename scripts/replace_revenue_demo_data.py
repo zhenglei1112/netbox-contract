@@ -19,13 +19,12 @@ PREFIX = 'DEMO-20260921'
 OUT = Path(__file__).resolve().parents[1] / 'artifacts' / 'revenue-demo-20260921'
 MODELS = ['customers', 'projects', 'contracts', 'contract-projects', 'orders',
           'contract-versions', 'contract-lines', 'billing-rules', 'billing-segments',
-          'receivable-plans', 'receivable-plan-versions', 'trigger-records',
-          'adjustment-records', 'receivable-bills', 'receivable-lines', 'invoices',
+          'receivable-bills', 'receivable-lines', 'invoices',
           'invoice-lines', 'invoice-mappings', 'receipts', 'receipt-allocations', 'sync-logs']
 DELETE_ORDER = ['sync-logs', 'receipt-allocations', 'invoice-mappings',
-                'adjustment-records', 'trigger-records', 'invoice-lines', 'invoices',
+                'invoice-lines', 'invoices',
                 'receipts', 'receivable-lines', 'receivable-bills',
-                'receivable-plan-versions', 'receivable-plans', 'billing-segments',
+                'billing-segments',
                 'billing-rules', 'contract-lines', 'orders', 'contract-versions',
                 'contract-projects', 'contracts', 'projects', 'customers']
 
@@ -103,7 +102,7 @@ SCENARIOS = [
     ('建设加运维服务', 'hybrid', 'effective', 'maintenance', 'paid'),
     ('IDC组合服务', 'hybrid', 'effective', 'idc_space', 'split'),
     ('服务续期与补充协议', 'hybrid', 'effective', 'maintenance', 'partial'),
-    ('服务质量争议处理', 'hybrid', 'effective', 'maintenance', 'adjustment'),
+    ('服务质量争议处理', 'hybrid', 'effective', 'maintenance', 'sla_deduction'),
 ]
 
 
@@ -118,10 +117,10 @@ def seed():
     project_types = ['fiber', 'rack', 'pipe', 'composite', 'idc', 'composite']
     projects = [create('projects', name=f'演示项目-{c["short_name"]}通信服务', customer=c['id'],
                        project_manager='演示项目经理', sales_owner='演示销售', business_owner='演示商务',
-                       project_type=project_types[i], status='operating') for i, c in enumerate(customers)]
+                       project_type=project_types[i], status='in_progress') for i, c in enumerate(customers)]
     extra = create('projects', name='演示项目-海岳异地扩容', customer=customers[4]['id'],
                    project_manager='演示项目经理', sales_owner='演示销售', business_owner='演示商务',
-                   project_type='composite', status='executing')
+                   project_type='composite', status='in_progress')
     for n, (name, kind, state, category, situation) in enumerate(SCENARIOS, 1):
         customer = customers[(n - 1) % 6]
         project = projects[(n - 1) % 6]
@@ -187,43 +186,21 @@ def seed():
             label = '月租服务费' if rule_kind == 'recurring' else f'第{j}阶段验收费' if rule_kind == 'milestone' else '安装交付费'
             line = create('contract-lines', contract=contract['id'], contract_version=version['id'], project=lp['id'],
                           revenue_order=order['id'] if order else None,
-                          product_category=category, charge_item=f'{name}-{label}-{j}', unit_price=money(price),
+                          product_category=category, charge_item=f'{name}-{label}-{j}', pricing_mode='unit', unit_price=money(price),
                           quantity='1.00', unit='月' if rule_kind == 'recurring' else '项',
                           valid_from=start, valid_to=end, status=line_state)
             contract_lines.append(line)
             cycle = 'quarter' if n == 2 else 'year' if n == 3 else 'month'
-            event = ['activation', 'delivery', 'acceptance'][j-1] if n == 7 else 'acceptance' if rule_kind == 'milestone' else 'activation' if n == 17 else 'delivery'
             rule_fields = dict(contract_line=line['id'], contract_version=version['id'], rule_type=rule_kind,
                                proration_rule='actual_days' if n == 4 else 'full_month' if rule_kind == 'recurring' else 'none',
                                rounding_precision='2', is_active=line_state == 'active', status='draft' if draft else 'effective')
             if rule_kind == 'recurring':
-                rule_fields.update(billing_cycle=cycle, billing_direction='prepay' if n in (2, 3) else 'postpay', bill_generation_day=1)
+                rule_fields.update(amount_method='recurring', billing_cycle=cycle, billing_direction='prepay' if n in (2, 3) else 'postpay', bill_generation_day=1)
             else:
-                rule_fields.update(trigger_event=event, trigger_offset_days=7 if n in (7, 9) else 0)
+                rule_fields.update(amount_method='fixed', fixed_amount=money(price),
+                                   receivable_date='2026-08-08' if n in (7, 9) else '2026-08-01')
             rule = create('billing-rules', **rule_fields)
-            plan = None
-            if n == 19:
-                plan = create('receivable-plans', plan_code=f'{PREFIX}-PLAN-{j}', contract=contract['id'],
-                              contract_line=line['id'], billing_rule=rule['id'], charge_item=line['charge_item'], status='effective')
-                trigger_type = ['fixed_date', 'trigger_offset', 'estimated_date'][j-1]
-                pv_fields = dict(plan=plan['id'], version_no=1, trigger_type=trigger_type,
-                                 planned_amount=money(price), effective_from='2026-01-01', is_current=False,
-                                 change_reason='演示历史计划原版本')
-                if trigger_type == 'trigger_offset':
-                    pv_fields.update(trigger_event=event, offset_days=7)
-                else:
-                    pv_fields.update(planned_date='2026-08-15')
-                create('receivable-plan-versions', **pv_fields)
-                pv_fields.update(version_no=2, effective_from='2026-07-01', is_current=True, change_reason='演示补充协议调整后的计划')
-                create('receivable-plan-versions', **pv_fields)
-            if rule_kind != 'recurring' and not draft:
-                trigger_state = 'pending' if n == 8 or (n == 9 and j == 3) or (n == 13 and j == 3) else 'canceled' if n == 13 and j == 5 else 'confirmed'
-                create('trigger-records', billing_rule=rule['id'], trigger_event=event,
-                       actual_trigger_date='2026-08-01', status=trigger_state, source_system='SAMPLE_DATA',
-                       external_id=f'{PREFIX}-TRG-{n}-{j}', notes='虚构演示业务事件')
-            else:
-                trigger_state = 'confirmed'
-            if draft or trigger_state != 'confirmed' or (n == 13 and j >= 3):
+            if draft or (n == 13 and j >= 3):
                 continue
             periods = [('2026-08-01', '2026-08-31')]
             if n == 1 or n == 18:
@@ -236,9 +213,9 @@ def seed():
                 periods = [('2026-09-16', '2026-09-30')]
             for p, (period_start, period_end) in enumerate(periods, 1):
                 gross = price * (3 if n == 2 else 12 if n == 3 else Decimal('0.5') if n == 4 else 1)
-                adjustment = -Decimal('1000') if n in (16, 20) else Decimal('0')
-                net = gross + adjustment
-                inv_fraction = Decimal('0.5') if situation == 'partial' else Decimal('0') if situation in ('not_due', 'unpaid', 'bad_debt', 'adjustment', 'refund') else Decimal('1')
+                sla_deduction = Decimal('1000') if n == 20 else Decimal('0')
+                net = gross - sla_deduction
+                inv_fraction = Decimal('0.5') if situation == 'partial' else Decimal('0') if situation in ('not_due', 'unpaid', 'bad_debt', 'sla_deduction', 'refund') else Decimal('1')
                 paid_fraction = Decimal('0.25') if situation == 'partial' else Decimal('0') if inv_fraction == 0 else Decimal('1')
                 invoiced = net * inv_fraction
                 paid = net * paid_fraction
@@ -248,26 +225,21 @@ def seed():
                 bill = create('receivable-bills', bill_code=f'{PREFIX}-BILL-{n:03d}-{j}-{p}',
                               customer=customer['id'], contract=contract['id'], project=lp['id'],
                               billing_period=period_start[:7], receivable_date=receivable_date, due_date=due,
-                              amount=money(gross), adjusted_amount=money(adjustment), net_amount=money(net),
+                              amount=money(gross),
                               invoiced_amount=money(invoiced), receipted_amount=money(paid), confirm_status='confirmed',
                               invoice_status='uninvoiced' if invoiced == 0 else 'fully_invoiced' if invoiced == net else 'partially_invoiced',
                               receipt_status='unpaid' if paid == 0 else 'fully_paid' if paid == net else 'partially_paid',
                               ageing_status='overdue' if due < '2026-09-21' and paid < net else 'not_due', risk_status=risk)
                 rl = create('receivable-lines', bill=bill['id'], contract_line=line['id'], billing_rule=rule['id'],
-                            receivable_plan=plan['id'] if plan else None, start_date=period_start, end_date=period_end,
+                            start_date=period_start, end_date=period_end,
                             receivable_date=receivable_date, due_date=due, amount=money(gross),
-                            adjusted_amount=money(adjustment), net_amount=money(net), risk_status=risk,
+                            sla_deduction=money(sla_deduction), net_amount=money(net), risk_status=risk,
                             idempotent_key=f'{PREFIX}-RL-{n}-{j}-{p}')
                 create('billing-segments', contract_line=line['id'], billing_rule=rule['id'], segment_start=period_start,
                        segment_end=period_end, unit_price=money(price), quantity='1.00', amount=money(gross),
                        change_trigger='price_change' if n == 5 else 'contract_change' if n == 19 else 'normal',
                        billing_rule_snapshot={**rule_fields, 'demo': True, 'base_months': 3 if n == 2 else 12 if n == 3 else 1,
                                               'proration': '15/30' if n == 4 else '1'})
-                if adjustment:
-                    adjustment_type = 'refund' if n == 16 else ['sla_deduction', 'delay_compensation', 'discount', 'refund', 'write_off', 'other'][j-1]
-                    create('adjustment-records', receivable_line=rl['id'], adjustment_type=adjustment_type,
-                           adjustment_date='2026-08-31', amount=money(adjustment), reason=f'演示{name}：{adjustment_type}',
-                           source_system='SAMPLE_DATA', status='confirmed')
                 mappings = []
                 for part in range(2 if situation == 'split' else 1):
                     if not invoiced:
@@ -305,10 +277,6 @@ def seed():
                sync_direction='INBOUND' if i % 2 == 0 else 'OUTBOUND', sync_status=state,
                request_payload={'demo': True, 'no_external_request': True},
                response_payload={'demo_status': state}, error_message='演示：外部系统超时，等待重试' if state == 'failed' else '')
-    for project in CREATED['projects']:
-        bills = [b for b in CREATED['receivable-bills'] if b['project'] == project['id']]
-        patch('projects', project, **{field: money(sum(Decimal(str(b[source])) for b in bills)) for field, source in [
-            ('accumulated_receivable', 'net_amount'), ('accumulated_invoice', 'invoiced_amount'), ('accumulated_receipt', 'receipted_amount')]})
 
 
 def verify():
@@ -327,7 +295,7 @@ def verify():
     check(all(r['contract_code'].startswith(PREFIX) for r in data['contracts']), 'Old contracts remain')
     for bill in data['receivable-bills']:
         lines = [r for r in data['receivable-lines'] if r['bill'] == bill['id']]
-        for field in ['amount', 'adjusted_amount', 'net_amount']:
+        for field in ['amount', 'sla_deduction', 'net_amount']:
             check(dec(bill, field) == total(lines, field), f'Bill {bill["id"]} {field} mismatch')
         ids = {r['id'] for r in lines}
         mappings = [r for r in data['invoice-mappings'] if r['receivable_line'] in ids and r['status'] == 'active']
@@ -335,7 +303,7 @@ def verify():
         check(dec(bill, 'invoiced_amount') == total(mappings, 'mapped_amount'), f'Bill {bill["id"]} invoice mismatch')
         check(dec(bill, 'receipted_amount') == total(allocations, 'allocated_amount'), f'Bill {bill["id"]} receipt mismatch')
     for line in data['receivable-lines']:
-        check(dec(line, 'net_amount') == dec(line, 'amount') + dec(line, 'adjusted_amount'), f'Line {line["id"]} net mismatch')
+        check(dec(line, 'net_amount') == dec(line, 'amount') - dec(line, 'sla_deduction'), f'Line {line["id"]} net mismatch')
         for model, amount_field in [('invoice-mappings', 'mapped_amount'), ('receipt-allocations', 'allocated_amount')]:
             linked = [r for r in data[model] if r['receivable_line'] == line['id'] and r['status'] == 'active']
             check(total(linked, amount_field) <= dec(line, 'net_amount'), f'Line {line["id"]} overallocated')
@@ -367,11 +335,8 @@ def verify():
         check(cl['contract'] == bill['contract'] and cl['project'] == bill['project'] and rule['contract_line'] == cl['id'], f'Receivable line {line["id"]} references mismatch')
         check(line['due_date'] >= line['receivable_date'], f'Receivable line {line["id"]} dates reversed')
         if rule['rule_type'] != 'recurring':
-            dates = {(date.fromisoformat(t['actual_trigger_date']) + timedelta(days=rule['trigger_offset_days'])).isoformat()
-                     for t in data['trigger-records'] if t['billing_rule'] == rule['id'] and t['status'] == 'confirmed'}
-            check(line['receivable_date'] in dates, f'Receivable line {line["id"]} lacks matching confirmed trigger')
-        adjustments = [a for a in data['adjustment-records'] if a['receivable_line'] == line['id'] and a['status'] == 'confirmed']
-        check(total(adjustments, 'amount') == dec(line, 'adjusted_amount'), f'Receivable line {line["id"]} adjustment mismatch')
+            check(line['receivable_date'] == rule['receivable_date'],
+                  f'Receivable line {line["id"]} date differs from billing rule')
     for il in data['invoice-lines']:
         mapped = [m for m in data['invoice-mappings'] if m['invoice_line'] == il['id'] and m['status'] == 'active']
         check(total(mapped, 'mapped_amount') <= dec(il, 'amount'), f'Invoice line {il["id"]} overmapped')

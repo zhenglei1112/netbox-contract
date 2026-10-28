@@ -66,11 +66,11 @@ class ContractFilterSet(ContactModelFilterSet, NetBoxModelFilterSet, TenancyFilt
         """
         if not value:
             return queryset
-        
+
         # 获取外部参与方的ContentType
         from django.contrib.contenttypes.models import ContentType
         content_type = ContentType.objects.get_for_model(value)
-        
+
         # 筛选匹配的合同
         return queryset.filter(
             external_party_object_type=content_type,
@@ -159,7 +159,6 @@ class AccountingDimensionFilterSet(NetBoxModelFilterSet):
 from .models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
     RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
-    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -167,24 +166,57 @@ from .models import (
 
 
 class RevenueCustomerFilterSet(NetBoxModelFilterSet):
+    customer_type = django_filters.MultipleChoiceFilter(
+        choices=RevenueCustomer._meta.get_field('customer_type').choices,
+    )
+
     class Meta:
         model = RevenueCustomer
-        fields = ('id', 'name', 'short_name', 'usci', 'customer_type', 'sales_owner', 'business_owner', 'is_risk')
+        fields = (
+            'id', 'name', 'short_name', 'usci', 'finance_code', 'eip_code',
+            'customer_type', 'sales_owner', 'business_owner', 'is_risk',
+            'address_phone', 'bank_account',
+        )
 
     def search(self, queryset, name, value):
         return queryset.filter(Q(name__icontains=value) | Q(short_name__icontains=value) | Q(usci__icontains=value))
 
 
 class RevenueProjectFilterSet(NetBoxModelFilterSet):
+    accumulated_receivable = django_filters.NumberFilter(method='filter_total', label=_('累计应收金额'))
+    accumulated_invoice = django_filters.NumberFilter(method='filter_total', label=_('累计开票金额'))
+    accumulated_receipt = django_filters.NumberFilter(method='filter_total', label=_('累计回款金额'))
     contract_id = django_filters.NumberFilter(method='filter_contract_id')
+    customer = django_filters.ModelMultipleChoiceFilter(queryset=RevenueCustomer.objects.all())
+    project_type = django_filters.MultipleChoiceFilter(
+        choices=RevenueProject._meta.get_field('project_type').choices,
+    )
+    status = django_filters.MultipleChoiceFilter(
+        choices=RevenueProject._meta.get_field('status').choices,
+    )
+
     class Meta:
         model = RevenueProject
-        fields = ('id', 'name', 'customer', 'project_type', 'status', 'sales_owner', 'business_owner')
+        fields = (
+            'id', 'name', 'customer', 'project_manager', 'sales_owner', 'business_owner',
+            'project_type', 'status',
+        )
+
+    def __init__(self, data=None, queryset=None, *, request=None, prefix=None):
+        from .services.revenue_project_totals import annotate_project_totals
+        if queryset is None:
+            queryset = self._meta.model.objects.all()
+        super().__init__(
+            data=data, queryset=annotate_project_totals(queryset), request=request, prefix=prefix,
+        )
 
     def filter_contract_id(self, queryset, name, value):
         return queryset.filter(
             Q(project_contracts__contract_id=value) | Q(contract_lines__contract_id=value)
         ).distinct()
+
+    def filter_total(self, queryset, name, value):
+        return queryset.filter(**{f'_{name}': value})
 
     def search(self, queryset, name, value):
         return queryset.filter(Q(name__icontains=value) | Q(customer__name__icontains=value))
@@ -201,8 +233,8 @@ class RevenueContractFilterSet(NetBoxModelFilterSet):
 
 _REVENUE_FILTER_MODELS = [
     RevenueContractProject, RevenueOrder, RevenueContractVersion, RevenueContractLine, RevenueBillingRule,
-    RevenueBillingSegment, RevenueTriggerRecord,
-    RevenueAdjustmentRecord, RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
+    RevenueBillingSegment,
+    RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping,
     RevenueReceipt, RevenueReceiptAllocation, RevenueSyncLog,
 ]
@@ -251,4 +283,4 @@ class RevenueBillingRuleFilterSet(NetBoxModelFilterSet):
 
     class Meta:
         model = RevenueBillingRule
-        fields = ('id', 'contract_line', 'contract_version', 'rule_type', 'status', 'is_active')
+        fields = ('id', 'contract_line', 'contract_version', 'rule_type', 'billing_cycle_mode', 'status', 'is_active')

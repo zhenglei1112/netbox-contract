@@ -19,9 +19,14 @@ def main():
                        'valid_to': date.fromisoformat(r['valid_to']) if r['valid_to'] else None,
                        'unit_price': Decimal(str(r['unit_price'])), 'quantity': Decimal(str(r['quantity']))}
              for r in data['contract-lines']}
-    rules = {r['id']: {**r, 'contract_line_id': r['contract_line']} for r in data['billing-rules']}
-    facts = [{**t, 'billing_rule_id': t['billing_rule'], 'actual_trigger_date': date.fromisoformat(t['actual_trigger_date'])}
-             for t in data['trigger-records']]
+    rules = {}
+    for source in data['billing-rules']:
+        rule = {**source, 'contract_line_id': source['contract_line']}
+        for name in ('valid_from', 'valid_to', 'receivable_date'):
+            rule[name] = date.fromisoformat(rule[name]) if rule.get(name) else None
+        for name in ('fixed_amount', 'milestone_percentage', 'unit_price', 'quantity'):
+            rule[name] = Decimal(str(rule[name])) if rule.get(name) is not None else None
+        rules[rule['id']] = rule
     keys = [r['idempotent_key'] for r in data['receivable-lines']]
     results = []
     errors = []
@@ -32,12 +37,12 @@ def main():
             results.append({'line': row['id'], 'status': 'historical_inactive'})
             continue
         period = row['start_date'][:7]
-        preview = module.build_receivable_generation_preview([line], [rule], period, trigger_facts=facts, existing_idempotent_keys=keys)
+        preview = module.build_receivable_generation_preview([line], [rule], period, existing_idempotent_keys=keys)
         result = preview['rows'][0]
         if result['will_create'] or result['idempotent_key'] != row['idempotent_key']:
             errors.append({'line': row['id'], 'result': str(result)})
         # Without a duplicate key the service must calculate the imported gross amount.
-        proposed = module.build_receivable_generation_preview([line], [rule], period, trigger_facts=facts)['rows'][0]
+        proposed = module.build_receivable_generation_preview([line], [rule], period)['rows'][0]
         if proposed['amount'] != Decimal(str(row['amount'])):
             errors.append({'line': row['id'], 'amount': str(proposed['amount']), 'stored': row['amount']})
         results.append({'line': row['id'], 'duplicate_prevented': not result['will_create'], 'amount': str(proposed['amount'])})

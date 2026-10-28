@@ -11,7 +11,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / 'netbox_contract'
 TEST_FILES = (
+    'test_revenue_pricing.py',
+    'test_revenue_date_forms.py',
+    'test_revenue_anniversary.py',
     'test_revenue_generation.py',
+    'test_revenue_generation_calendar.py',
     'test_revenue_timeline.py',
     'test_revenue_portfolio.py',
     'test_revenue_fiscal.py',
@@ -20,6 +24,9 @@ TEST_FILES = (
     'test_detail_pagination.py',
     'test_revenue_plan_ui_visibility.py',
     'test_revenue_contract_operations.py',
+    'test_revenue_billing_rule_form.py',
+    'test_revenue_project_totals.py',
+    'test_revenue_project_badges.py',
     'test_migration_dependencies.py',
     'test_revenue_matrix_t1_t9.py',
     'test_revenue_defects_fix.py',

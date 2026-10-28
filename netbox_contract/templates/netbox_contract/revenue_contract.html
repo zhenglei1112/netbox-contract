@@ -30,7 +30,6 @@
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable"><i class="mdi mdi-receipt-text-outline me-1"></i> 手工新增应收账单</a></li>
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenueinvoice_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-invoice"><i class="mdi mdi-file-document-edit-outline me-1"></i> 录入发票</a></li>
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuereceipt_add' %}?customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receipt"><i class="mdi mdi-cash-register me-1"></i> 登记回款</a></li>
-          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenueadjustmentrecord_add' %}?return_url={{ request.path }}%23contract-receivable"><i class="mdi mdi-scale-balance me-1"></i> 发起应收调账</a></li>
         </ul>
       </div>
     </div>
@@ -72,7 +71,7 @@
     .rev-stage-head { display:flex; justify-content:space-between; gap:.75rem; align-items:flex-start; }
     .rev-stage-title { font-weight:700; }
     .rev-stage-subtitle { color:var(--tblr-secondary); font-size:.8rem; }
-  
+
 
     .rev-cal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:1rem; }
     .rev-collapsible-summary { cursor:pointer; list-style:none; }
@@ -429,8 +428,8 @@
               <th>合同项</th>
               <th>项目</th>
               <th>版本</th>
-              <th>单价</th>
-              <th>数量</th>
+              <th>计价方式</th>
+              <th>合同项金额 / 周期基础金额</th>
               <th>计费规则</th>
               <th>计费分段</th>
               <th>应收合计</th>
@@ -448,8 +447,8 @@
                 <td><a href="{{ group.url }}">{{ group.contract_line.charge_item }}</a></td>
                 <td>{{ group.project }}</td>
                 <td>{{ group.version }}</td>
-                <td>{{ group.contract_line.unit_price }}</td>
-                <td>{{ group.contract_line.quantity }} {{ group.contract_line.unit }}</td>
+                <td>{{ group.contract_line.get_pricing_mode_display }}</td>
+                <td>{{ group.contract_line.calculated_amount|floatformat:2 }}</td>
                 <td>
                   <span class="badge {% if group.rules %}text-bg-info{% else %}text-bg-secondary{% endif %}">
                     {{ group.rules|length }} 条规则
@@ -492,7 +491,7 @@
                         <thead>
                           <tr>
                             <th>规则模式</th>
-                            <th>计费周期 / 触发节点</th>
+                            <th>计费周期 / 应收日期</th>
                             <th>结算方向</th>
                             <th>账单生成日</th>
                             <th>折算规则</th>
@@ -503,13 +502,12 @@
                         <tbody>
                           {% for rule in group.rules %}
                             <tr>
-                              <td><a href="{{ rule.get_absolute_url }}">{{ rule.get_rule_type_display }}</a></td>
+                              <td><a href="{{ rule.get_absolute_url }}">{{ rule.get_rule_type_display }}</a>{% if rule.rule_type != 'recurring' %}<div class="small text-body-secondary">{{ rule.get_amount_method_display }}</div>{% endif %}</td>
                               <td>
                                 {% if rule.rule_type == 'recurring' %}
-                                  {{ rule.get_billing_cycle_display }}
+                                  {{ rule.get_billing_cycle_display }} · {{ rule.get_billing_cycle_mode_display }}
                                 {% else %}
-                                  {{ rule.get_trigger_event_display|default:rule.trigger_event }}
-                                  {% if rule.trigger_offset_days %}(+{{ rule.trigger_offset_days }}天){% endif %}
+                                  {{ rule.receivable_date|date:"Y-m-d"|default:"待补日期" }}
                                 {% endif %}
                               </td>
                               <td>{{ rule.get_billing_direction_display|default:"-" }}</td>
@@ -523,11 +521,6 @@
                                 {% endif %}
                               </td>
                               <td class="text-end text-nowrap noprint">
-                                {% if rule.rule_type != 'recurring' %}
-                                <a class="btn btn-sm btn-outline-info me-1" href="{% url 'plugins:netbox_contract:revenuetriggerrecord_add' %}?billing_rule={{ rule.pk }}&return_url={{ request.path }}%23contract-structure" title="登记里程碑达成">
-                                  <i class="mdi mdi-flag-checkered" aria-hidden="true"></i>
-                                </a>
-                                {% endif %}
                                 <span class="btn-group dropdown">
                                   <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuebillingrule_edit' pk=rule.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑规则" aria-label="编辑规则">
                                     <i class="mdi mdi-pencil" aria-hidden="true"></i>
@@ -561,75 +554,13 @@
         </table>
       </div>
 
-      {% if ws.trigger_records %}
-      <div class="card mt-3 mb-0">
-        <div class="card-header d-flex justify-content-between align-items-center">
-          <h6 class="card-title mb-0">已登记业务事件 ({{ ws.trigger_records|length }})</h6>
-          <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuetriggerrecord_add' %}?return_url={{ request.path }}%23contract-structure">
-            <i class="mdi mdi-plus-thick"></i> 录入业务事件
-          </a>
-        </div>
-        <div class="table-responsive">
-          <table class="table table-sm table-hover align-middle mb-0">
-            <thead>
-              <tr>
-                <th>事件编码</th>
-                <th>合同项</th>
-                <th>计费规则</th>
-                <th>触发事件</th>
-                <th>预计日期</th>
-                <th>实际触发日期</th>
-                <th>触发金额 / 比例</th>
-                <th>状态</th>
-                <th>说明备注</th>
-                <th class="text-end">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for trg in ws.trigger_records %}
-                <tr>
-                  <td><a href="{{ trg.get_absolute_url }}">{{ trg.event_code|default:"-" }}</a></td>
-                  <td><a href="{{ trg.contract_line.get_absolute_url }}">{{ trg.contract_line }}</a></td>
-                  <td><a href="{{ trg.billing_rule.get_absolute_url }}">{{ trg.billing_rule }}</a></td>
-                  <td>{{ trg.get_trigger_event_display|default:trg.trigger_event }}</td>
-                  <td>{{ trg.expected_trigger_date|date:"Y-m-d"|default:"-" }}</td>
-                  <td>{{ trg.actual_trigger_date|date:"Y-m-d"|default:"-" }}</td>
-                  <td>
-                    {% if trg.event_amount %}{{ trg.event_amount }}{% endif %}
-                    {% if trg.event_percentage %}({{ trg.event_percentage }}%){% endif %}
-                    {% if not trg.event_amount and not trg.event_percentage %}-{% endif %}
-                  </td>
-                  <td><span class="badge {% if trg.status == 'confirmed' %}text-bg-success{% elif trg.status == 'estimated' %}text-bg-info{% else %}text-bg-secondary{% endif %}">{{ trg.get_status_display }}</span></td>
-                  <td>{{ trg.notes|default:"-" }}</td>
-                  <td class="text-end text-nowrap noprint">
-                    <span class="btn-group dropdown">
-                      <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuetriggerrecord_edit' pk=trg.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑业务事件" aria-label="编辑业务事件">
-                        <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                      </a>
-                      <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                        <span class="visually-hidden">切换下拉菜单</span>
-                      </a>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuetriggerrecord_delete' pk=trg.pk %}?return_url={{ request.path }}%23contract-structure">
-                            <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除业务事件
-                          </a>
-                        </li>
-                      </ul>
-                    </span>
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </div>
+
       {% if ws.forecast_batches %}
       <div class="card mt-3 mb-0">
         <div class="card-header d-flex justify-content-between align-items-center">
           <div>
             <h6 class="card-title mb-0">应收批次与出账预测 ({{ ws.forecast_batches|length }})</h6>
-            <span class="text-muted small">由合同项与计费规则实时推算，涵盖未来预测、待触发及待生成账单</span>
+            <span class="text-muted small">由合同项与计费规则实时推算，涵盖未来预测、待补日期及待生成账单</span>
           </div>
           <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
             <i class="mdi mdi-calculator"></i> 出账预览与生成
@@ -662,14 +593,14 @@
                       -
                     {% endif %}
                   </td>
-                  <td>{{ b.receivable_date|date:"Y-m-d"|default:"待定" }}</td>
+                  <td>{{ b.receivable_date|date:"Y-m-d"|default:"待补日期" }}</td>
                   <td>{{ b.due_date|date:"Y-m-d"|default:"待定" }}</td>
                   <td class="text-end fw-bold">{{ b.amount }}</td>
                   <td>
                     {% if b.is_billable %}
                       <span class="badge text-bg-success">待生成账单 (可出账)</span>
-                    {% elif b.status == 'untriggered' %}
-                      <span class="badge text-bg-warning">待事件触发 ({{ b.skip_reason }})</span>
+                    {% elif b.status == 'pending_date' %}
+                      <span class="badge text-bg-warning">{{ b.skip_reason }}</span>
                     {% elif b.is_future %}
                       <span class="badge text-bg-info">未来应收 ({{ b.billing_period|default:"未到期" }})</span>
                     {% else %}
@@ -788,9 +719,6 @@
             <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
               <i class="mdi mdi-calculator"></i> 批量生成
             </a>
-            <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenueadjustmentrecord_add' %}?return_url={{ request.path }}%23contract-receivable">
-              <i class="mdi mdi-scale-balance"></i> 发起调账
-            </a>
             <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable">
               <i class="mdi mdi-plus-thick"></i> 新增账单
             </a>
@@ -803,6 +731,7 @@
                 <th>账单</th>
                 <th>账期</th>
                 <th>商务协同</th>
+                <th>SLA扣款</th>
                 <th>应收净额</th>
                 <th>已开票</th>
                 <th>未开票</th>
@@ -827,6 +756,7 @@
                     {% endif %}
                     {% if group.bill.expected_pay_date %}<div class="revenue-subtle">预计: {{ group.bill.expected_pay_date|date:"Y-m-d" }}</div>{% endif %}
                   </td>
+                  <td>{{ group.bill.sla_deduction }}</td>
                   <td>{{ group.net_amount }}</td>
                   <td>{{ group.invoiced_amount }}</td>
                   <td>{{ group.unbilled_amount }}</td>
@@ -858,63 +788,12 @@
                   </td>
                 </tr>
               {% empty %}
-                <tr><td colspan="10" class="text-muted text-center py-4">暂无应收账单</td></tr>
+                <tr><td colspan="11" class="text-muted text-center py-4">暂无应收账单</td></tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
 
-        {% if ws.adjustment_records %}
-        <div class="mt-4">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <h6 class="revenue-section-title mb-0">应收调整记录 ({{ ws.adjustment_records|length }})</h6>
-          </div>
-          <div class="table-responsive">
-            <table class="table table-sm table-hover align-middle">
-              <thead>
-                <tr>
-                  <th>调整日期</th>
-                  <th>调整类型</th>
-                  <th>调整金额</th>
-                  <th>关联计划/明细</th>
-                  <th>调整原因</th>
-                  <th>状态</th>
-                  <th class="text-end">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for adj in ws.adjustment_records %}
-                  <tr>
-                    <td>{{ adj.adjustment_date|date:"Y-m-d" }}</td>
-                    <td>{{ adj.get_adjustment_type_display }}</td>
-                    <td class="{% if adj.amount < 0 %}text-danger{% else %}text-success{% endif %} fw-bold">{{ adj.amount }}</td>
-                    <td>{% if adj.receivable_line %}<a href="{{ adj.receivable_line.get_absolute_url }}">{{ adj.receivable_line }}</a>{% else %}-{% endif %}</td>
-                    <td>{{ adj.reason|default:"-" }}</td>
-                    <td><span class="badge text-bg-secondary">{{ adj.get_status_display }}</span></td>
-                    <td class="text-end text-nowrap noprint">
-                      <span class="btn-group dropdown">
-                        <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueadjustmentrecord_edit' pk=adj.pk %}?return_url={{ request.path }}%23contract-receivable" title="编辑调账" aria-label="编辑调账">
-                          <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                        </a>
-                        <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                          <span class="visually-hidden">切换下拉菜单</span>
-                        </a>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                          <li>
-                            <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenueadjustmentrecord_delete' pk=adj.pk %}?return_url={{ request.path }}%23contract-receivable">
-                              <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除调账
-                            </a>
-                          </li>
-                        </ul>
-                      </span>
-                    </td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        {% endif %}
       </div>
 
       <div class="tab-pane" id="contract-invoice" role="tabpanel">
@@ -1163,7 +1042,7 @@
         <div class="rev-event-section-title">业务与应收</div>
         <div class="rev-event-meta">
           <div><div class="label">合同项</div><a href="{{ row.contract_line_url }}">{{ row.contract_line }}</a></div>
-          <div><div class="label">项目 / 订单</div>{{ row.contract_line.project }}{% if row.contract_line.revenue_order %} / <a href="{{ row.contract_line.revenue_order.get_absolute_url }}">{{ row.contract_line.revenue_order.order_code }}</a>{% elif row.contract_line.order_id %} / {{ row.contract_line.order_id }}{% else %} / 未建档{% endif %}</div>
+          <div><div class="label">项目 / 订单</div>{{ row.contract_line.project }}{% if row.contract_line.revenue_order %} / <a href="{{ row.contract_line.revenue_order.get_absolute_url }}">{{ row.contract_line.revenue_order.order_code }}</a>{% else %} / 未建档{% endif %}</div>
           <div><div class="label">计费期间</div>{{ row.line.start_date|date:"Y-m-d" }} — {{ row.line.end_date|date:"Y-m-d" }}</div>
           <div><div class="label">应收 / 到期</div>{{ row.receivable_date|date:"Y-m-d" }} / {{ row.due_date|date:"Y-m-d" }}</div>
         </div>
@@ -1181,22 +1060,8 @@
           <div><div class="label">账单</div><a href="{{ row.bill_url }}">{{ row.bill.bill_code }}</a></div>
           <div><div class="label">应收明细</div><a href="{{ row.line_url }}">{{ row.line }}</a></div>
           <div><div class="label">原始金额</div>{{ row.line.amount }}</div>
-          <div><div class="label">调整金额</div>{{ row.line.adjusted_amount }}</div>
-        </div>
-        {% if row.line.adjusted_amount and not row.adjustment_records %}<div class="alert alert-warning mt-2 mb-0">存在历史调整净额，但调整类型与原因尚未补录。</div>{% endif %}
-      </div>
-
-      <div class="rev-event-section">
-        <div class="rev-event-section-title">调整事项</div>
-        <div class="table-responsive">
-          <table class="table table-sm mb-0">
-            <thead><tr><th>日期</th><th>类型</th><th class="text-end">金额</th><th>原因</th><th>状态</th></tr></thead>
-            <tbody>
-              {% for adjustment in row.adjustment_records %}
-              <tr><td>{{ adjustment.adjustment_date|date:"Y-m-d" }}</td><td><a href="{{ adjustment.get_absolute_url }}">{{ adjustment.get_adjustment_type_display }}</a></td><td class="text-end">{{ adjustment.amount }}</td><td>{{ adjustment.reason }}</td><td>{{ adjustment.get_status_display }}</td></tr>
-              {% empty %}<tr><td colspan="5" class="text-muted">暂无可追溯调整记录</td></tr>{% endfor %}
-            </tbody>
-          </table>
+          <div><div class="label">SLA扣款</div>{{ row.line.sla_deduction }}
+            {% if perms.netbox_contract.change_revenuereceivableline %}<a class="ms-2" href="{% url 'plugins:netbox_contract:revenuereceivableline_edit' pk=row.line.pk %}?return_url={{ request.path }}%23contract-receivable">编辑扣款</a>{% endif %}</div>
         </div>
       </div>
 
@@ -1235,7 +1100,7 @@
   </div>
   {% endfor %}
 
-  
+
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       if (window.location.hash) {

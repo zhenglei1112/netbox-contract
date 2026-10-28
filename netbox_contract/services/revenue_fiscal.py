@@ -13,8 +13,6 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
         dates = [row.get('receivable_date')]
         dates.extend(getattr(a.receipt, 'receipt_date', None)
                      for a in row.get('receipt_allocations', ()) if a.status == 'active')
-        dates.extend(a.adjustment_date for a in row.get('adjustment_records', ())
-                     if a.status == 'confirmed')
         years.update(d.year for d in dates if d and d <= today)
     years = set(range(min(years), today.year + 1))
     selected = str(fiscal_year or today.year)
@@ -22,14 +20,14 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
         selected = str(today.year)
     start = None if selected == 'all' else date(int(selected), 1, 1)
     cutoff = today if start is None else min(today, date(start.year, 12, 31))
-    totals = dict.fromkeys(('opening', 'additions', 'adjustments', 'receipts', 'closing', 'overdue'), ZERO)
+    totals = dict.fromkeys(('opening', 'additions', 'sla_deduction', 'receipts', 'closing', 'overdue'), ZERO)
     contract_ids = set()
     months = {}
     for year in (sorted(years) if start is None else [start.year]):
         for month in range(1, 13):
             key = f'{year:04d}-{month:02d}'
             months[key] = dict(key=key, label=f'{year}年{month:02d}月',
-                               additions=ZERO, adjustments=ZERO, receipts=ZERO, details=[],
+                               additions=ZERO, sla_deduction=ZERO, receipts=ZERO, details=[],
                                future=date(year, month, 1) > cutoff)
     closing_details = []
 
@@ -42,7 +40,7 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
             'contract': getattr(row.get('bill'), 'contract', None),
             'source': row.get('line'), 'source_url': row.get('line_url', ''),
             'date': day, 'kind': kind,
-            'kind_label': {'additions': '新增应收', 'adjustments': '应收调整', 'receipts': '实际回款'}[kind],
+            'kind_label': {'additions': '新增应收', 'sla_deduction': 'SLA扣款', 'receipts': '实际回款'}[kind],
             'amount': amount,
         })
 
@@ -51,20 +49,11 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
         if (not row.get('is_confirmed') or not formed or formed > cutoff
                 or getattr(row.get('line'), 'status', 'active') != 'active'):
             continue
-        adjustments = [a for a in row.get('adjustment_records', ()) if a.status == 'confirmed']
-        # Undated legacy corrections remain part of the original balance.
-        base = (row.get('net_amount') or ZERO) - sum((a.amount for a in adjustments), ZERO)
+        base = row['amount']
         record(row, formed, 'additions', base)
-        before = ZERO
-        changes = ZERO
-        for adjustment in adjustments:
-            effective_date = max(formed, adjustment.adjustment_date)
-            if effective_date <= cutoff:
-                if start and effective_date < start:
-                    before += adjustment.amount
-                else:
-                    changes += adjustment.amount
-                    record(row, effective_date, 'adjustments', adjustment.amount)
+        deduction = row.get('sla_deduction', ZERO)
+        changes = deduction if not start or formed >= start else ZERO
+        record(row, formed, 'sla_deduction', deduction)
         paid_before = ZERO
         paid_during = ZERO
         for allocation in row.get('receipt_allocations', ()):
@@ -76,12 +65,12 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
             else:
                 paid_during += allocation.allocated_amount
                 record(row, receipt_date, 'receipts', allocation.allocated_amount)
-        opening = (base + before if start and formed < start else ZERO) - paid_before
+        opening = (base - deduction if start and formed < start else ZERO) - paid_before
         addition = base if not start or formed >= start else ZERO
-        closing = opening + addition + changes - paid_during
+        closing = opening + addition - changes - paid_during
         totals['opening'] += opening
         totals['additions'] += addition
-        totals['adjustments'] += changes
+        totals['sla_deduction'] += changes
         totals['receipts'] += paid_during
         totals['closing'] += closing
         due = row.get('due_date')
@@ -92,7 +81,7 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
                 'contract': getattr(row.get('bill'), 'contract', None),
                 'source': row.get('line'), 'source_url': row.get('line_url', ''),
                 'receivable_date': formed, 'due_date': due,
-                'opening': opening, 'additions': addition, 'adjustments': changes,
+                'opening': opening, 'additions': addition, 'sla_deduction': changes,
                 'receipts': paid_during, 'closing': closing,
                 'overdue': max(closing, ZERO) if due and due < cutoff else ZERO,
             })
@@ -104,7 +93,7 @@ def build_fiscal_summary(event_rows, *, fiscal_year=None, today=None):
     scale = max((max(m['additions'], m['receipts']) for m in months.values()), default=ZERO)
     for month in months.values():
         month['opening'] = balance
-        balance += month['additions'] + month['adjustments'] - month['receipts']
+        balance += month['additions'] - month['sla_deduction'] - month['receipts']
         month['closing'] = balance
         for key in ('additions', 'receipts'):
             month[f'{key}_percent'] = max(month[key], ZERO) / scale * 100 if scale > ZERO else ZERO

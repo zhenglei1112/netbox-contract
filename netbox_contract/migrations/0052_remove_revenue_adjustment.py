@@ -20,11 +20,6 @@ ENTITY_TYPE_CHOICES = [
 ]
 
 
-def delete_adjustment_sync_logs(apps, schema_editor):
-    sync_log = apps.get_model('netbox_contract', 'RevenueSyncLog')
-    sync_log.objects.filter(entity_type__in=['RevenueAdjustment', 'RevenueAdjustmentAllocation']).delete()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -32,7 +27,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(delete_adjustment_sync_logs, migrations.RunPython.noop),
         migrations.DeleteModel(
             name='RevenueAdjustmentAllocation',
         ),

@@ -42,7 +42,7 @@ def test_revenue_contract_template_has_in_place_operations():
     assert 'overview.effective_version' in template
 
     # 6. 验证阶段一 (P0) 财务执行闭环操作与Split Dropdown
-    # 应收账单、向导与调账
+    # 应收账单、向导与SLA扣款
     assert 'revenuecontract_generate_receivables' in template
     assert '批量生成应收 (向导)' in template
     assert '手工新增应收账单' in template
@@ -51,9 +51,9 @@ def test_revenue_contract_template_has_in_place_operations():
     assert 'revenuereceivablebill_delete' in template
     assert '商务协同' in template
     assert '已协调·可回款' in template
-    assert 'revenueadjustmentrecord_add' in template
-    assert 'revenueadjustmentrecord_edit' in template
-    assert 'revenueadjustmentrecord_delete' in template
+    assert 'revenueadjustmentrecord_add' not in template
+    assert 'revenueadjustmentrecord_edit' not in template
+    assert 'revenueadjustmentrecord_delete' not in template
 
     # 发票与核销
     assert 'revenueinvoice_add' in template
@@ -76,9 +76,9 @@ def test_revenue_contract_template_has_in_place_operations():
     assert 'revenueorder_delete' in template
 
     # 里程碑达成/触发事件记录与操作
-    assert 'revenuetriggerrecord_add' in template
-    assert 'revenuetriggerrecord_edit' in template
-    assert 'revenuetriggerrecord_delete' in template
+    assert 'revenuetriggerrecord_add' not in template
+    assert 'revenuetriggerrecord_edit' not in template
+    assert 'revenuetriggerrecord_delete' not in template
 
     # 8. 验证阶段三 (P3) 合同自身生命周期、同步日志与插件扩展
     assert 'revenuecontract_edit' in template
@@ -102,7 +102,7 @@ def test_revenue_forms_include_contract_submodel_customizations():
     assert 'class RevenueContractVersionForm(RevenueModelForm):' in source
     assert 'class RevenueContractProjectForm(RevenueModelForm):' in source
     assert 'class RevenueBillingRuleForm(RevenueModelForm):' in source
-    assert 'class RevenueTriggerRecordForm(RevenueModelForm):' in source
+    assert 'class RevenueTriggerRecordForm' not in source
     assert 'contract_line = DynamicModelChoiceField(' in source
 
 

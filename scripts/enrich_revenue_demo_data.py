@@ -43,9 +43,6 @@ def main():
     for line in [l for l in data['contract-lines'] if l['contract'] == c18['id']]:
         rule = next(r for r in data['billing-rules'] if r['contract_line'] == line['id'])
         if rule['rule_type'] != 'recurring':
-            s.create('trigger-records', billing_rule=rule['id'], trigger_event=rule['trigger_event'],
-                     actual_trigger_date='2026-07-01', status='confirmed', source_system='SAMPLE_DATA',
-                     external_id=f'{s.PREFIX}-IDC-JULY-{line["id"]}', notes='演示IDC分批交付：七月批次，八月另有后续批次')
             july = next(r for r in data['receivable-lines'] if r['contract_line'] == line['id'] and r['start_date'] == '2026-07-01')
             s.patch('receivable-lines', july, receivable_date='2026-07-01', due_date='2026-07-31')
             bill = next(b for b in data['receivable-bills'] if b['id'] == july['bill'])
@@ -61,7 +58,7 @@ def main():
             if line['bill'] in ids and line['bill'] != target['id']:
                 s.patch('receivable-lines', line, bill=target['id'])
         totals = {f: s.money(sum(Decimal(str(b[f])) for b in bills)) for f in [
-            'amount', 'adjusted_amount', 'net_amount', 'invoiced_amount', 'receipted_amount']}
+            'amount', 'sla_deduction', 'net_amount', 'invoiced_amount', 'receipted_amount']}
         s.patch('receivable-bills', target, **totals, receivable_date=min(b['receivable_date'] for b in bills),
                 due_date=min(b['due_date'] for b in bills))
         for obsolete in bills[1:]:
@@ -102,7 +99,7 @@ def main():
     s.patch('invoice-mappings', map_b, invoice_line=il_a['id'])
     s.api('invoice-lines', 'DELETE', pk=il_b['id'])
     s.api('invoices', 'DELETE', pk=il_b['invoice'])
-    # Keep examples of canceled allocation, unmapped invoice, and pending/canceled adjustments.
+    # Keep examples of canceled allocation and unmapped invoice.
     mapping = next(m for m in data['invoice-mappings'] if m['id'] == selected['invoice_mapping'])
     s.create('invoice-mappings', receivable_line=mapping['receivable_line'], invoice_line=mapping['invoice_line'],
              mapped_amount='1000.00', status='unmapped', operator='演示财务', approval_batch_no=s.PREFIX+'-UNMAPPED')
@@ -110,23 +107,11 @@ def main():
              invoice_mapping=mapping['id'], allocated_amount='1000.00', allocation_type='direct_receipt',
              status='canceled', operator='演示财务', approval_batch_no=s.PREFIX+'-CANCELED-ALLOC')
     for status in ('draft', 'canceled'):
-        s.create('adjustment-records', receivable_line=mapping['receivable_line'], adjustment_type='discount',
-                 adjustment_date='2026-09-20', amount='-500.00', reason=f'演示{status}折扣申请，不影响已确认应收净额',
-                 source_system='SAMPLE_DATA', status=status)
-    for status in ('draft', 'canceled'):
         s.create('receivable-bills', bill_code=s.PREFIX+'-BILL-'+status.upper(), customer=c18['customer'], contract=c18['id'],
                  project=next(b['project'] for b in data['receivable-bills'] if b['contract'] == c18['id']),
                  billing_period='2026-10', receivable_date='2026-10-01', due_date='2026-10-31', amount='0.00',
-                 adjusted_amount='0.00', net_amount='0.00', invoiced_amount='0.00', receipted_amount='0.00',
+                 sla_deduction='0.00', net_amount='0.00', invoiced_amount='0.00', receipted_amount='0.00',
                  confirm_status=status, invoice_status='uninvoiced', receipt_status='unpaid', ageing_status='not_due', risk_status='normal')
-    # Exercise legacy plan lifecycle without inventing receivables for unconfirmed events.
-    for n, status in [(15, 'draft'), (16, 'canceled'), (10, 'closed')]:
-        line = next(l for l in data['contract-lines'] if l['contract'] == contracts[n]['id'])
-        rule = next(r for r in data['billing-rules'] if r['contract_line'] == line['id'])
-        plan = s.create('receivable-plans', plan_code=f'{s.PREFIX}-PLAN-{status}', contract=contracts[n]['id'],
-                        contract_line=line['id'], billing_rule=rule['id'], charge_item=line['charge_item'], status=status)
-        s.create('receivable-plan-versions', plan=plan['id'], version_no=1, trigger_type='fixed_date', planned_date='2026-08-01',
-                 planned_amount='20000.00', effective_from='2026-01-01', is_current=True, change_reason=f'演示历史计划：{status}')
     s.verify()
 
 

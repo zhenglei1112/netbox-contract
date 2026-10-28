@@ -5,16 +5,15 @@ from types import SimpleNamespace as NS
 from netbox_contract.services.revenue_fiscal import build_fiscal_summary
 
 
-def event(formed, amount, payments=(), adjustments=(), **overrides):
+def event(formed, amount, payments=(), sla_deduction='0', **overrides):
     row = {
         'is_confirmed': True, 'receivable_date': formed,
-        'due_date': formed, 'net_amount': D(amount),
+        'due_date': formed, 'net_amount': D(amount) - D(sla_deduction),
+        'amount': D(amount), 'sla_deduction': D(sla_deduction),
         'line': NS(status='active'), 'bill': NS(contract_id=1),
         'receipt_allocations': [NS(status=status, allocated_amount=D(amount),
                                    receipt=NS(receipt_date=day))
                                 for day, amount, status in payments],
-        'adjustment_records': [NS(status=status, amount=D(amount), adjustment_date=day)
-                               for day, amount, status in adjustments],
     }
     return dict(row, **overrides)
 
@@ -34,7 +33,7 @@ def test_cross_year_collections_and_settled_receivables_reconcile():
     ]
     result = build_fiscal_summary(rows, today=date(2026, 9, 24))
     assert result['totals'] == {
-        'opening': D('800'), 'additions': D('400'), 'adjustments': D('0'),
+        'opening': D('800'), 'additions': D('400'), 'sla_deduction': D('0'),
         'receipts': D('700'), 'closing': D('500'), 'overdue': D('500'),
     }
     assert result['selected'] == '2026'
@@ -52,22 +51,6 @@ def test_historical_year_uses_receipt_dates_and_year_end_cutoff():
     assert result['totals']['closing'] == D('800')
 
 
-def test_dated_adjustments_do_not_change_prior_year_balance():
-    row = event(date(2025, 1, 1), '650', adjustments=[
-        (date(2025, 12, 31), '-100', 'confirmed'),
-        (date(2026, 1, 1), '-200', 'confirmed'),
-        (date(2026, 10, 1), '-50', 'confirmed'),
-        (date(2026, 2, 1), '-500', 'draft'),
-        (date(2026, 2, 1), '-500', 'canceled'),
-    ])
-    current = build_fiscal_summary([row], today=date(2026, 9, 24))['totals']
-    assert current['opening'] == D('900')
-    assert current['adjustments'] == D('-200')
-    assert current['closing'] == D('700')
-    prior = build_fiscal_summary([row], fiscal_year='2025', today=date(2026, 9, 24))['totals']
-    assert prior['additions'] == D('1000')
-    assert prior['adjustments'] == D('-100')
-    assert prior['closing'] == D('900')
 
 
 def test_all_periods_invalid_year_and_empty_data():
@@ -110,27 +93,6 @@ def test_overdue_actual_and_unbilled_plans_are_separate():
     assert result['totals']['overdue'] == D('300')
 
 
-def test_monthly_flows_use_business_dates_and_reconcile_to_year():
-    rows = [
-        event(date(2025, 12, 1), '900', [(date(2026, 2, 1), '300', 'active')],
-              [(date(2026, 3, 1), '-100', 'confirmed')]),
-        event(date(2026, 1, 15), '500', [(date(2026, 4, 1), '500', 'active')]),
-    ]
-    result = build_fiscal_summary(rows, today=date(2026, 9, 24))
-    months = result['months']
-    assert len(months) == 12
-    assert months[0]['key'] == '2026-01'
-    assert months[0]['opening'] == D('1000')
-    assert months[0]['additions'] == D('500')
-    assert months[1]['receipts'] == D('300')
-    assert months[2]['adjustments'] == D('-100')
-    assert months[3]['receipts'] == D('500')
-    for field in ('additions', 'adjustments', 'receipts'):
-        assert sum(month[field] for month in months) == result['totals'][field]
-    assert months[8]['closing'] == result['totals']['closing'] == D('600')
-    assert months[9]['future']
-    assert len(result['closing_details']) == 1
-    assert result['closing_details'][0]['receivable_date'].year == 2025
 
 
 def test_historical_months_exclude_subsequent_receipts():
@@ -199,3 +161,30 @@ def test_navigation_and_csv_preserve_fiscal_context_and_full_records():
         context, QueryDict('month=2026-02'), 'fiscal')
     assert fiscal['selected_month'] is None
     assert helpers['_export_revenue_fiscal_csv'](fiscal, 'fiscal_month') is None
+
+
+def test_sla_deduction_is_positive_and_attributed_to_receivable_month():
+    result = build_fiscal_summary([
+        event(date(2026, 1, 15), '1000', [(date(2026, 2, 1), '700', 'active')], sla_deduction='100'),
+    ], today=date(2026, 9, 24))
+    assert result['totals'] == {
+        'opening': D('0'), 'additions': D('1000'), 'sla_deduction': D('100'),
+        'receipts': D('700'), 'closing': D('200'), 'overdue': D('200'),
+    }
+    assert result['months'][0]['sla_deduction'] == D('100')
+    assert result['months'][0]['closing'] == D('900')
+    assert result['months'][1]['closing'] == D('200')
+    for field in ('additions', 'sla_deduction', 'receipts'):
+        assert sum(month[field] for month in result['months']) == result['totals'][field]
+
+
+def test_prior_year_sla_is_reflected_in_opening_balance():
+    row = event(date(2025, 12, 1), '1000', [(date(2026, 2, 1), '300', 'active')], sla_deduction='100')
+    result = build_fiscal_summary([row], today=date(2026, 9, 24))
+    assert result['totals']['opening'] == D('900')
+    assert result['totals']['sla_deduction'] == 0
+    assert result['totals']['closing'] == D('600')
+    prior = build_fiscal_summary([row], fiscal_year='2025', today=date(2026, 9, 24))
+    assert prior['totals']['additions'] == D('1000')
+    assert prior['totals']['sla_deduction'] == D('100')
+    assert prior['totals']['closing'] == D('900')

@@ -243,7 +243,6 @@ try:
         filter_key=timeline_filter,
         contract_lines=workspace['contract_lines'],
         billing_rules=workspace['billing_rules'],
-        trigger_records=workspace['trigger_records'],
     )
 except ValueError:
     timeline_filter = default_timeline_filter
@@ -253,7 +252,6 @@ except ValueError:
         filter_key=timeline_filter,
         contract_lines=workspace['contract_lines'],
         billing_rules=workspace['billing_rules'],
-        trigger_records=workspace['trigger_records'],
     )
 
 timeline_filters = [
@@ -261,7 +259,7 @@ timeline_filters = [
     ('overdue', '已逾期'),
     ('next_30_days', '未来30天'),
     ('next_90_days', '未来90天'),
-    ('pending_trigger', '待触发'),
+    ('pending_trigger', '待补日期'),
 ]
 if is_recurring_contract:
     timeline_filters.insert(0, ('attention', '需关注'))
@@ -269,13 +267,13 @@ if is_recurring_contract:
 unified_timeline.update({
     'title': '近期应收动态' if is_recurring_contract else '综合应收时间轴',
     'description': (
-        '集中查看逾期、待触发及未来30天应收；完整年度计划请查看周期账单矩阵。'
+        '集中查看逾期、待补日期及未来30天应收；完整年度计划请查看周期账单矩阵。'
         if is_recurring_contract
         else ''
     ),
     'summary_label': '当前筛选汇总',
     'empty_filter_message': (
-        '当前没有逾期、待触发或未来30天应收；可切换到“全部”查看完整计划。'
+        '当前没有逾期、待补日期或未来30天应收；可切换到“全部”查看完整计划。'
         if is_recurring_contract and timeline_filter == 'attention'
         else '当前筛选范围内暂无应收节点。'
     ),

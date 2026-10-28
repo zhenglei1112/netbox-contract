@@ -1,0 +1,6 @@
+{% load static %}
+<p class="text-body-secondary" role="note">请选择计费类型，页面将显示适用字段；带星号的字段为必填项。</p>
+{% include 'htmx/form.html' %}
+<script src="{% static 'netbox_contract/billing_rule_form.js' %}" defer></script>
+
+<script src="{% static 'netbox_contract/revenue_pricing_form.js' %}" defer></script>

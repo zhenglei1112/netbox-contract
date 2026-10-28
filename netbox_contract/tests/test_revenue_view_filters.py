@@ -50,7 +50,7 @@ def cell(period, amount, *, status='generated', risk='muted'):
         'receivable_total': D(amount),
         'invoiced_total': D(amount),
         'receipt_total': D('0'),
-        'adjustment_total': D('0'),
+        'sla_deduction_total': D('0'),
         'overdue_total': D(amount) if status == 'overdue' else D('0'),
         'planned_amount': D('0'),
         'event_count': 1,
@@ -132,7 +132,7 @@ def test_stage_timeline_modes(mode, expected):
         },
         {
             'status': 'waiting',
-            'date_certainty': 'pending_trigger',
+            'date_certainty': 'pending_date',
             'risk_level': 'muted',
             'planned_amount': D('20'),
             'receivable_total': D('0'),
@@ -178,7 +178,6 @@ def order_lane(order_id, project_id, status, amount):
         'unreceived_total': D(amount),
         'overdue_total': D('0'),
         'is_unfiled': False,
-        'is_legacy': False,
     }
 
 
@@ -205,8 +204,8 @@ def mixed_lane(charge_item, order_id, jan, feb):
         'receivable_total': D(jan) + D(feb),
         'invoiced_total': D(jan) + D(feb),
         'receipt_total': D('0'),
-        'adjustment_total': D('0'),
-        'pending_trigger_count': 0,
+        'sla_deduction_total': D('0'),
+        'pending_date_count': 0,
     }
 
 

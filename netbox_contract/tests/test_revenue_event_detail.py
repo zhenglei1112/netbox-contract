@@ -19,8 +19,7 @@ def _row(*, project_id, period, status, risk, amount, order_id=''):
     project.__str__ = lambda self: f'Project {project_id}'
     contract_line = SimpleNamespace(
         project=project,
-        revenue_order=None,
-        order_id=order_id,
+        revenue_order=SimpleNamespace(pk=1, order_code=order_id) if order_id else None,
     )
     bill = DisplayBill(confirm_status='confirmed')
     amount = Decimal(str(amount))
@@ -69,7 +68,7 @@ class RevenueContractEventDetailTests(SimpleTestCase):
         self.assertEqual(detail['total_count'], 2)
         self.assertEqual(detail['totals']['receivable'], Decimal('100'))
         self.assertEqual(detail['totals']['unreceived'], Decimal('100'))
-        self.assertEqual(detail['rows'][0]['detail_order_key'], 'legacy:ORD-001')
+        self.assertEqual(detail['rows'][0]['detail_order_key'], 'order:1')
         linked = QueryDict(detail['query_string'])
         self.assertEqual(linked['event_project'], '1')
         self.assertEqual(linked['event_status'], 'overdue')
@@ -119,4 +118,4 @@ class RevenueContractEventDetailTests(SimpleTestCase):
         self.assertIn('{% for item in timeline.filters %}', source)
         self.assertIn('item.query_string', source)
         self.assertIn('data-bs-target="#{{ node.event_dom_id }}"', source)
-        self.assertIn("node.date_certainty == 'pending_trigger'", source)
+        self.assertIn("node.date_certainty == 'pending_date'", source)

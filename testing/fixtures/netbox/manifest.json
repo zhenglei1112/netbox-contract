@@ -1,0 +1,25 @@
+[
+  {
+    "version": "4.4.2",
+    "path": "htmx/form.html",
+    "source": "https://github.com/netbox-community/netbox/blob/v4.4.2/netbox/templates/htmx/form.html",
+    "git_blob_sha": "40b795d117893e1803b9497cd3d76432249da899"
+  },
+  {
+    "version": "4.4.2",
+    "path": "generic/object_edit.html",
+    "source": "https://github.com/netbox-community/netbox/blob/v4.4.2/netbox/templates/generic/object_edit.html",
+    "git_blob_sha": "3e0a096faf47fad89c7a1c9184008ef24d0cca1d"
+  },
+  {
+    "version": "4.6.2",
+    "path": "htmx/form.html",
+    "source": "https://github.com/netbox-community/netbox/blob/v4.6.2/netbox/templates/htmx/form.html",
+    "git_blob_sha": "a6b5dc9c2af58d4581d25406500f1c20ce134ede"
+  },
+  {
+    "version": "4.6.2",
+    "path": "generic/object_edit.html",
+    "source": "https://github.com/netbox-community/netbox/blob/v4.6.2/netbox/templates/generic/object_edit.html"
+  }
+]

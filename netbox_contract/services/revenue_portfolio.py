@@ -1,7 +1,7 @@
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 
 ZERO = Decimal('0')
@@ -38,11 +38,6 @@ def _contract_id_from_event(row):
     return getattr(bill, 'contract_id', None)
 
 
-def _contract_id_from_track(track):
-    plan = track.get('plan')
-    return getattr(plan, 'contract_id', None)
-
-
 def _object_url(obj):
     try:
         return obj.get_absolute_url()
@@ -52,7 +47,7 @@ def _object_url(obj):
 
 def _schedule_status(due_date, today):
     if not due_date:
-        return '待条件触发'
+        return '待补日期'
     days = (due_date - today).days
     if days < 0:
         return f'逾期 {-days} 天'
@@ -61,32 +56,8 @@ def _schedule_status(due_date, today):
     return f'{days} 天后到期'
 
 
-def _planned_item(track):
-    """Return a future schedule item only when no actual receivable exists."""
-    if track.get('events'):
-        return None
-    plan = track.get('plan')
-    if getattr(plan, 'status', '') in {'closed', 'canceled'}:
-        return None
-    version = track.get('current_version')
-    if not version:
-        return None
-    amount = track.get('current_amount') or ZERO
-    if amount <= ZERO:
-        return None
-    due_date = track.get('effective_due_date') or getattr(version, 'planned_date', None)
-    return {
-        'amount': amount,
-        'due_date': due_date,
-        'contract_id': _contract_id_from_track(track),
-        'uncertain': getattr(version, 'trigger_type', '') == 'estimated_date',
-        'track': track,
-    }
-
-
 def build_revenue_portfolio(
     event_rows: Sequence[Dict[str, Any]],
-    plan_tracks: Optional[Dict[str, Any]] = None,
     *,
     today: Optional[date] = None,
     month_count: int = 12,
@@ -97,13 +68,11 @@ def build_revenue_portfolio(
     """Aggregate company receivables without double-counting forecasts already realized.
 
     Time bands are deliberately non-overlapping.
-    Forecasts whose trigger has not happened stay in pending_trigger with no invented dates.
+    Forecasts without a receivable date stay pending with no invented dates.
     Coordination status filter applies strictly to confirmed actual receivables.
     """
     today = today or date.today()
     event_rows = [row for row in event_rows if row.get('is_confirmed')]
-
-    tracks = list((plan_tracks or {}).get('tracks', ()))
 
     if coordination_status:
         display_event_rows = [
@@ -111,7 +80,6 @@ def build_revenue_portfolio(
             if row.get('coordination_status') == coordination_status
         ]
         # Coordination status strictly filters out future forecasts
-        tracks = []
         forecast_batches = []
     else:
         display_event_rows = event_rows
@@ -122,7 +90,7 @@ def build_revenue_portfolio(
         ('days_8_30', '未来8–30天', 'info'),
         ('days_31_90', '未来31–90天', 'primary'),
         ('after_90_days', '90天以后', 'muted'),
-        ('pending_trigger', '待条件触发', 'secondary'),
+        ('pending_date', '待补日期', 'secondary'),
     )
     bands = {
         key: {
@@ -201,7 +169,7 @@ def build_revenue_portfolio(
                 'state': state,
             }
             planned_items.append(item)
-            key = _band_key(d_date, today) if d_date else 'pending_trigger'
+            key = _band_key(d_date, today) if d_date else 'pending_date'
             band = bands[key]
             band['amount'] += amt
             band['planned_amount'] += amt
@@ -219,7 +187,8 @@ def build_revenue_portfolio(
                     'due_date': d_date,
                     'schedule_status': _schedule_status(d_date, today),
                     'amount': amt,
-                    'status_label': '预计排期' if state == 'estimated' else ('待条件触发' if state == 'pending_trigger' else '确定排期'),
+                    'status_label': ('预计排期' if state == 'estimated' else
+                                     '待补日期' if state == 'pending_date' else '确定排期'),
                     'uncertain': state == 'estimated',
                     'coordination_status': 'pending',
                     'coordination_status_label': '未出账',
@@ -227,43 +196,6 @@ def build_revenue_portfolio(
                     'coordination_notes': '',
                 }
             )
-    else:
-        # 2. Compatibility legacy track flow
-        for track in tracks:
-            item = _planned_item(track)
-            if not item:
-                continue
-            planned_items.append(item)
-            key = _band_key(item['due_date'], today) if item['due_date'] else 'pending_trigger'
-            band = bands[key]
-            band['amount'] += item['amount']
-            band['planned_amount'] += item['amount']
-            band['event_count'] += 1
-            if item['contract_id'] is not None:
-                band['contract_ids'].add(item['contract_id'])
-            track = item['track']
-            plan = track.get('plan')
-            contract = getattr(plan, 'contract', None)
-            band['details'].append(
-                {
-                    'kind': 'planned',
-                    'kind_label': '当前计划',
-                    'contract': contract,
-                    'contract_url': _object_url(contract),
-                    'source': plan or '-',
-                    'source_url': track.get('plan_url') or _object_url(plan),
-                    'due_date': item['due_date'],
-                    'schedule_status': _schedule_status(item['due_date'], today),
-                    'amount': item['amount'],
-                    'status_label': track.get('status_label') or ('日期预计' if item['uncertain'] else '计划中'),
-                    'uncertain': item['uncertain'],
-                    'coordination_status': 'pending',
-                    'coordination_status_label': '计划中',
-                    'expected_pay_date': None,
-                    'coordination_notes': '',
-                }
-            )
-
     band_list = []
     for key, _label, _tone in band_specs:
         band = bands[key]
@@ -350,56 +282,30 @@ def build_revenue_portfolio(
             continue
         target = 'uncertain' if item['uncertain'] else 'uninvoiced'
         month[target] += item['amount']
-        if 'batch' in item:
-            contract = item['contract']
-            rule = item['rule']
-            state = item['state']
-            month['details'].append(
-                {
-                    'kind': 'planned',
-                    'kind_label': '排期预测',
-                    'contract': contract,
-                    'contract_url': _object_url(contract),
-                    'source': rule or '-',
-                    'source_url': _object_url(rule),
-                    'due_date': due_date,
-                    'schedule_status': _schedule_status(due_date, today),
-                    'amount': item['amount'],
-                    'received_amount': ZERO,
-                    'outstanding_amount': item['amount'],
-                    'status_label': '预计排期' if state == 'estimated' else '确定排期',
-                    'uncertain': state == 'estimated',
-                    'coordination_status': 'pending',
-                    'coordination_status_label': '未出账',
-                    'expected_pay_date': None,
-                    'coordination_notes': '',
-                }
-            )
-        else:
-            track = item['track']
-            plan = track.get('plan')
-            contract = getattr(plan, 'contract', None)
-            month['details'].append(
-                {
-                    'kind': 'planned',
-                    'kind_label': '当前计划',
-                    'contract': contract,
-                    'contract_url': _object_url(contract),
-                    'source': plan or '-',
-                    'source_url': track.get('plan_url') or _object_url(plan),
-                    'due_date': due_date,
-                    'schedule_status': _schedule_status(due_date, today),
-                    'amount': item['amount'],
-                    'received_amount': ZERO,
-                    'outstanding_amount': item['amount'],
-                    'status_label': track.get('status_label') or ('日期预计' if item['uncertain'] else '计划中'),
-                    'uncertain': item['uncertain'],
-                    'coordination_status': 'pending',
-                    'coordination_status_label': '计划中',
-                    'expected_pay_date': None,
-                    'coordination_notes': '',
-                }
-            )
+        contract = item['contract']
+        rule = item['rule']
+        state = item['state']
+        month['details'].append(
+            {
+                'kind': 'planned',
+                'kind_label': '排期预测',
+                'contract': contract,
+                'contract_url': _object_url(contract),
+                'source': rule or '-',
+                'source_url': _object_url(rule),
+                'due_date': due_date,
+                'schedule_status': _schedule_status(due_date, today),
+                'amount': item['amount'],
+                'received_amount': ZERO,
+                'outstanding_amount': item['amount'],
+                'status_label': '预计排期' if state == 'estimated' else '确定排期',
+                'uncertain': state == 'estimated',
+                'coordination_status': 'pending',
+                'coordination_status_label': '未出账',
+                'expected_pay_date': None,
+                'coordination_notes': '',
+            }
+        )
 
     categories = ('received', 'invoiced_unreceived', 'uninvoiced', 'overdue', 'uncertain')
     for month in months:
@@ -426,8 +332,10 @@ def build_revenue_portfolio(
     formed_total = _sum(row.get('net_amount') or ZERO for row in display_event_rows)
     receipt_total = _sum(row.get('receipted_amount') or ZERO for row in display_event_rows)
     open_total = _sum(max(row.get('unreceived_amount') or ZERO, ZERO) for row in display_event_rows)
-    planned_total = _sum(item['amount'] for item in planned_items if item['due_date'] and item['due_date'] >= today)
-    pending_trigger_total = bands['pending_trigger']['amount']
+    planned_total = _sum(
+        item['amount'] for item in planned_items if item['due_date'] and item['due_date'] >= today
+    )
+    pending_date_total = bands['pending_date']['amount']
     ready_to_collect_total = _sum(
         max(row.get('unreceived_amount') or ZERO, ZERO)
         for row in display_event_rows
@@ -440,7 +348,8 @@ def build_revenue_portfolio(
     contract_ids = {
         contract_id
         for contract_id in (
-            [_contract_id_from_event(row) for row in display_event_rows] + [item['contract_id'] for item in planned_items]
+            [_contract_id_from_event(row) for row in display_event_rows]
+            + [item['contract_id'] for item in planned_items]
         )
         if contract_id is not None
     }
@@ -461,6 +370,6 @@ def build_revenue_portfolio(
             'overdue_receivable': bands['overdue']['formed_amount'],
             'overdue_planned': bands['overdue']['planned_amount'],
             'future_planned': planned_total,
-            'pending_trigger': pending_trigger_total,
+            'pending_date': pending_date_total,
         },
     }

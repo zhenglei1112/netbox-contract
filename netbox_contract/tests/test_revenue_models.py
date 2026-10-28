@@ -29,8 +29,6 @@ from netbox_contract.models import (
     RevenueInvoiceMapping,
     RevenueOrder,
     RevenueProject,
-    RevenueTriggerRecord,
-    RevenueAdjustmentRecord,
     RevenueReceivableBill,
     RevenueReceivableLine,
     RevenueReceipt,
@@ -41,8 +39,6 @@ from netbox_contract.models import (
 
 class RevenueFormLabelLocalizationTestCase(SimpleTestCase):
     expected_business_labels = {
-        (RevenueBillingRule, 'trigger_offset_days'): '触发后天数',
-        (RevenueTriggerRecord, 'billing_rule'): '计费规则',
         (RevenueReceivableLine, 'receivable_plan'): '应收计划',
         (RevenueReceivableLine, 'receivable_date'): '应收日期',
         (RevenueReceivableLine, 'due_date'): '到期日期',
@@ -59,9 +55,7 @@ class RevenueFormLabelLocalizationTestCase(SimpleTestCase):
         RevenueContractLine,
         RevenueBillingRule,
         RevenueBillingSegment,
-        RevenueTriggerRecord,
-        RevenueAdjustmentRecord,
-        RevenueReceivableBill,
+                RevenueReceivableBill,
         RevenueReceivableLine,
         RevenueInvoice,
         RevenueInvoiceLine,
@@ -152,7 +146,7 @@ class RevenueModelValidationTestCase(TestCase):
             sales_owner='张三',
             business_owner='李四',
             project_type='fiber',
-            status='executing',
+            status='in_progress',
         )
         self.contract = RevenueContract.objects.create(
             contract_code='RC-001',
@@ -220,7 +214,7 @@ class RevenueModelValidationTestCase(TestCase):
             receivable_date=date(2026, 1, 25),
             due_date=date(2026, 2, 25),
             amount=Decimal('100.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('100.00'),
             confirm_status='confirmed',
             invoice_status='uninvoiced',
@@ -235,7 +229,7 @@ class RevenueModelValidationTestCase(TestCase):
             start_date=date(2026, 1, 1),
             end_date=date(2026, 1, 31),
             amount=Decimal('100.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('100.00'),
             risk_status='normal',
             idempotent_key='line-2026-01',
@@ -254,6 +248,49 @@ class RevenueModelValidationTestCase(TestCase):
             item_name='专线月租',
             amount=Decimal('100.00'),
         )
+
+    def test_billing_rule_form_switches_types_and_saves_without_stale_fields(self):
+        for rule_type in ('recurring', 'milestone', 'one_time'):
+            with self.subTest(rule_type=rule_type):
+                form = forms.RevenueBillingRuleForm(instance=self.billing_rule, data={
+                    'contract_line': self.contract_line.pk,
+                    'rule_type': rule_type,
+                    'billing_cycle': 'month', 'billing_direction': 'postpay',
+                    'bill_generation_day': 25, 'billing_month_offset': 0,
+                    'proration_rule': 'actual_days', 'rounding_precision': '2',
+
+                     'fixed_amount': '500.00',
+                    'payment_term_days': 30, 'status': 'draft', 'is_active': True,
+                })
+                self.assertTrue(form.is_valid(), form.errors)
+                rule = form.save()
+                rule.refresh_from_db()
+                self.assertEqual(rule.rule_type, rule_type)
+                self.assertEqual(rule.contract_version, self.version)
+                if rule_type == 'recurring':
+                    self.assertIsNone(rule.fixed_amount)
+                    self.assertEqual(rule.billing_cycle, 'month')
+                else:
+                    self.assertEqual(rule.billing_cycle, '')
+                    self.assertEqual(rule.billing_direction, '')
+                    self.assertIsNone(rule.bill_generation_day)
+                    self.assertEqual(rule.fixed_amount, Decimal('500.00'))
+
+    def test_billing_rule_form_reports_required_fields_by_type(self):
+        expected = {
+            'recurring': ('billing_cycle', 'billing_direction', 'bill_generation_day'),
+            'milestone': ('receivable_date',),
+            'one_time': ('receivable_date',),
+        }
+        for rule_type, names in expected.items():
+            with self.subTest(rule_type=rule_type):
+                form = forms.RevenueBillingRuleForm(data={
+                    'contract_line': self.contract_line.pk,
+                    'rule_type': rule_type, 'payment_term_days': 30, 'status': 'draft',
+                })
+                self.assertFalse(form.is_valid())
+                for name in names:
+                    self.assertIn(name, form.errors)
 
     def test_revenue_categorical_fields_are_model_choices(self):
         expected = {
@@ -284,6 +321,84 @@ class RevenueModelValidationTestCase(TestCase):
                 field = model._meta.get_field(field_name)
                 actual_values = {value for value, _label in field.choices}
                 self.assertTrue(values.issubset(actual_values))
+
+    def _calendar_request(self, **overrides):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        user = get_user_model().objects.create_superuser(username='calendar-admin', password='calendar-test-only')
+        self.client.force_login(user)
+        url = reverse('plugins:netbox_contract:revenuecontract_generate_receivables', args=[self.contract.pk])
+        data = {
+            'range_type': 'quarter', 'year': 2026, 'month': 4, 'quarter': 2,
+            'confirm_status': 'draft', **overrides,
+        }
+        response = self.client.get(url, data)
+        self.assertEqual(response.status_code, 200)
+        return url, data, response
+
+    @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_generation_calendar_post_uses_outgoing_month_and_replays_safely(self, today):
+        url, data, response = self._calendar_request()
+        self.assertEqual(response.context['preview']['create_count'], 3)
+        self.assertEqual(sum(month['selected'] for month in response.context['calendar']['months']), 3)
+        post = {**data, 'confirm': '1', 'preview_token': response.context['preview_token']}
+        before = RevenueReceivableLine.objects.count()
+        generated = self.client.post(url, post)
+        self.assertEqual(generated.status_code, 302)
+        self.assertIn('range_type=quarter', generated.url)
+        self.assertEqual(RevenueReceivableLine.objects.count(), before + 3)
+        self.assertEqual(
+            set(RevenueReceivableBill.objects.filter(contract=self.contract).exclude(pk=self.bill.pk)
+                .values_list('billing_period', flat=True)),
+            {'2026-04', '2026-05', '2026-06'},
+        )
+        replay = self.client.post(url, post)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(RevenueReceivableLine.objects.count(), before + 3)
+
+    @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_generation_calendar_rejects_changed_or_tampered_preview(self, today):
+        url, data, response = self._calendar_request()
+        before = RevenueReceivableLine.objects.count()
+        RevenueBillingRule.objects.filter(pk=self.billing_rule.pk).update(unit_price=Decimal('123'))
+        for token in (response.context['preview_token'], 'tampered'):
+            result = self.client.post(url, {**data, 'confirm': '1', 'preview_token': token})
+            self.assertEqual(result.status_code, 200)
+            self.assertContains(result, '重新确认')
+            self.assertEqual(RevenueReceivableLine.objects.count(), before)
+
+    @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
+    def test_generation_calendar_rolls_back_all_months_on_segment_failure(self, today):
+        url, data, response = self._calendar_request()
+        before = (RevenueReceivableBill.objects.count(), RevenueReceivableLine.objects.count(),
+                  RevenueBillingSegment.objects.count())
+        original_create = RevenueBillingSegment.objects.create
+        calls = []
+
+        def fail_second(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 2:
+                raise RuntimeError('simulated segment failure')
+            return original_create(**kwargs)
+
+        with patch.object(RevenueBillingSegment.objects, 'create', side_effect=fail_second):
+            with self.assertRaisesRegex(RuntimeError, 'simulated segment failure'):
+                self.client.post(url, {**data, 'confirm': '1', 'preview_token': response.context['preview_token']})
+        self.assertEqual(
+            (RevenueReceivableBill.objects.count(), RevenueReceivableLine.objects.count(),
+             RevenueBillingSegment.objects.count()), before,
+        )
+
+    def test_generation_calendar_restricts_contract_access(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        user = get_user_model().objects.create_user(username='calendar-no-access')
+        self.client.force_login(user)
+        url = reverse('plugins:netbox_contract:revenuecontract_generate_receivables', args=[self.contract.pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url, {'confirm': '1'}).status_code, 403)
 
     def test_invoice_requires_line_sum_to_match_header_amount(self):
         RevenueInvoiceLine.objects.create(
@@ -325,7 +440,7 @@ class RevenueModelValidationTestCase(TestCase):
             receivable_date=date(2026, 2, 25),
             due_date=date(2026, 3, 25),
             amount=Decimal('100.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('100.00'),
             confirm_status='confirmed',
             invoice_status='uninvoiced',
@@ -340,7 +455,7 @@ class RevenueModelValidationTestCase(TestCase):
             start_date=date(2026, 2, 1),
             end_date=date(2026, 2, 28),
             amount=Decimal('100.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('100.00'),
             risk_status='normal',
             idempotent_key='line-2026-02',
@@ -551,7 +666,6 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(workspace['overview']['receipt_rate'], '80.0%')
         self.assertEqual(workspace['overview']['overdue_total'], Decimal('20.00'))
         self.assertTrue(workspace['overview']['reconciliation']['has_mismatch'])
-        self.assertFalse(workspace['plan_tracks']['has_plans'])
         self.assertEqual(
             workspace['overview']['reconciliation']['cached_receivable_total'],
             Decimal('225000.00'),
@@ -592,7 +706,7 @@ class RevenueModelValidationTestCase(TestCase):
             receivable_date=date(2026, 2, 1),
             due_date=date(2026, 4, 1),
             amount=Decimal('50.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('50.00'),
             confirm_status='confirmed',
             invoice_status='uninvoiced',
@@ -607,7 +721,7 @@ class RevenueModelValidationTestCase(TestCase):
             start_date=date(2026, 2, 1),
             end_date=date(2026, 2, 28),
             amount=Decimal('50.00'),
-            adjusted_amount=Decimal('0.00'),
+            sla_deduction=Decimal('0.00'),
             net_amount=Decimal('50.00'),
             risk_status='normal',
             idempotent_key='line-future',
@@ -666,7 +780,6 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertIn('\u8ba2\u5355/\u5f00\u5de5\u5355\u6cf3\u9053', template)
         self.assertIn('display.order_lanes', template)
         self.assertIn('display.order_lanes.ordered_amount', template)
-        self.assertIn('display.order_lanes.legacy_count', template)
         self.assertIn('lane.order_url', template)
         self.assertIn('contract_line.revenue_order', template)
         self.assertIn('\u5df2\u4e0b\u5355\u91d1\u989d', template)
@@ -686,7 +799,7 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertNotIn('\u8ba1\u5212\u2014\u5f53\u524d\u2014\u5b9e\u9645\u4e09\u7ebf', template)
         self.assertNotIn('receivable-plan-tracks', template)
         self.assertIn('\u8c03\u6574\u4e8b\u9879', template)
-        self.assertIn('row.adjustment_records', template)
+        self.assertIn('row.line.sla_deduction', template)
         self.assertIn('revenue_contract_views', template)
         self.assertIn('name="matrix_anomalies"', template)
         self.assertIn('name="stage_mode"', template)
@@ -798,7 +911,6 @@ class RevenueModelValidationTestCase(TestCase):
         self.contract.contract_type = 'milestone'
         self.contract.save()
         self.billing_rule.rule_type = 'milestone'
-        self.billing_rule.trigger_event = 'acceptance'
         self.billing_rule.billing_cycle = ''
         self.billing_rule.billing_direction = ''
         self.billing_rule.bill_generation_day = None
@@ -822,7 +934,6 @@ class RevenueModelValidationTestCase(TestCase):
         self.contract.contract_type = 'milestone'
         self.contract.save(update_fields=['contract_type'])
         self.billing_rule.rule_type = 'milestone'
-        self.billing_rule.trigger_event = 'acceptance'
         self.billing_rule.billing_cycle = ''
         self.billing_rule.billing_direction = ''
         self.billing_rule.bill_generation_day = None
@@ -836,13 +947,13 @@ class RevenueModelValidationTestCase(TestCase):
         )
         node = timeline['nodes'][0]
 
-        self.assertEqual(node['date_certainty'], 'pending_trigger')
+        self.assertEqual(node['date_certainty'], 'pending_date')
         self.assertIsNone(node['original_planned_date'])
         self.assertIsNone(node['current_planned_date'])
         self.assertIsNone(node['actual_receivable_date'])
         self.assertIsNone(node['due_date'])
         self.assertIn('\u5f85\u9a8c\u6536\u89e6\u53d1', node['date_summary'])
-        self.assertEqual(timeline['totals']['pending_trigger_nodes'], 1)
+        self.assertEqual(timeline['totals']['pending_date_nodes'], 1)
 
     def test_revenue_contract_workspace_includes_receivable_calendar(self):
         request = RequestFactory().get('/')
@@ -886,7 +997,6 @@ class RevenueModelValidationTestCase(TestCase):
             contract=self.contract,
             contract_version=self.version,
             project=self.project,
-            order_id='ORD-HYBRID-001',
             product_category='fiber',
             charge_item='项目验收款',
             unit_price=Decimal('300.00'),
@@ -899,7 +1009,7 @@ class RevenueModelValidationTestCase(TestCase):
             contract_line=milestone_line,
             contract_version=self.version,
             rule_type='milestone',
-            trigger_event='acceptance',
+
             proration_rule='none',
             rounding_precision='2',
             status='effective',
@@ -917,8 +1027,8 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(january['receivable_total'], Decimal('100.00'))
         self.assertEqual(january['primary_event_dom_id'], f'receivable-event-{self.receivable_line.pk}')
         self.assertEqual(milestone_lane['lane_type'], 'milestone')
-        self.assertEqual(milestone_lane['pending_trigger_count'], 1)
-        self.assertEqual(mixed_lanes['totals']['pending_trigger_count'], 1)
+        self.assertEqual(milestone_lane['pending_date_count'], 1)
+        self.assertEqual(mixed_lanes['totals']['pending_date_count'], 1)
         self.assertFalse(
             context['revenue_contract_workspace']['periodic_matrix']['has_recurring_lines']
         )
@@ -999,7 +1109,7 @@ class RevenueModelValidationTestCase(TestCase):
             sales_owner='张三',
             business_owner='李四',
             project_type='fiber',
-            status='draft',
+            status='pending',
         )
 
         queryset = filtersets.RevenueProjectFilterSet(
@@ -1080,7 +1190,6 @@ class RevenueModelValidationTestCase(TestCase):
 
         self.assertTrue(order_lanes['should_display'])
         self.assertEqual(order_lanes['order_count'], 1)
-        self.assertEqual(order_lanes['legacy_count'], 0)
         self.assertEqual(order_lanes['unfiled_count'], 0)
         self.assertEqual(order_lanes['ordered_amount'], Decimal('240.00'))
         self.assertEqual(order_lanes['remaining_limit'], Decimal('760.00'))
@@ -1091,40 +1200,7 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(lane['receivable_total'], Decimal('100.00'))
         self.assertEqual(len(lane['cells']), 12)
 
-    def test_framework_contract_legacy_order_id_remains_visible_until_mapped(self):
-        self.contract.contract_type = 'framework'
-        self.contract.is_framework = True
-        self.contract.save(update_fields=['contract_type', 'is_framework'])
-        self.contract_line.order_id = 'ORD-LEGACY'
-        self.contract_line.save(update_fields=['order_id'])
 
-        workspace = views._revenue_contract_context(
-            RequestFactory().get('/'), self.contract
-        )['revenue_contract_workspace']
-        lane = workspace['order_lanes']['lanes'][0]
-
-        self.assertEqual(workspace['order_lanes']['order_count'], 0)
-        self.assertEqual(workspace['order_lanes']['legacy_count'], 1)
-        self.assertFalse(lane['is_unfiled'])
-        self.assertTrue(lane['is_legacy'])
-        self.assertEqual(lane['order_amount'], Decimal('100.0000'))
-
-    def test_order_backfill_groups_legacy_contract_lines(self):
-        self.contract_line.order_id = 'ORD-MIGRATE'
-        self.contract_line.save(update_fields=['order_id'])
-        migration = importlib.import_module(
-            'netbox_contract.migrations.0055_revenueorder_contractline_revenue_order'
-        )
-
-        migration.backfill_revenue_orders(django_apps, None)
-
-        self.contract_line.refresh_from_db()
-        order = self.contract_line.revenue_order
-        self.assertEqual(order.order_code, 'ORD-MIGRATE')
-        self.assertEqual(order.contract, self.contract)
-        self.assertEqual(order.project, self.project)
-        self.assertEqual(order.amount, Decimal('100.0000'))
-        self.assertEqual(order.source_system, 'LEGACY_LEDGER')
     def test_framework_contract_marks_lines_without_order_id_as_unfiled(self):
         self.contract.contract_type = 'framework'
         self.contract.is_framework = True
@@ -1167,48 +1243,7 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(RevenueReceivableLine.objects.count(), 0)
         self.assertEqual(RevenueBillingSegment.objects.count(), 0)
 
-    def test_stage_generation_uses_direct_confirmed_rule_trigger_without_plan(self):
-        RevenueReceivableLine.objects.all().delete()
-        RevenueReceivableBill.objects.all().delete()
-        RevenueBillingSegment.objects.all().delete()
-        self.billing_rule.rule_type = 'milestone'
-        self.billing_rule.trigger_event = 'acceptance'
-        self.billing_rule.trigger_offset_days = 2
-        self.billing_rule.billing_cycle = ''
-        self.billing_rule.billing_direction = ''
-        self.billing_rule.bill_generation_day = None
-        self.billing_rule.save()
 
-        pending = views.preview_receivables_for_contract(self.contract, '2026-02')
-        self.assertEqual(pending['rows'][0]['reason_code'], 'awaiting_trigger')
-
-        RevenueTriggerRecord.objects.create(
-            billing_rule=self.billing_rule,
-            trigger_event='acceptance',
-            actual_trigger_date=date(2026, 2, 12),
-            status='confirmed',
-            source_system='REVENUE_SYS',
-        )
-        preview = views.preview_receivables_for_contract(self.contract, '2026-02')
-        self.assertEqual(preview['create_count'], 1)
-        self.assertEqual(preview['rows'][0]['receivable_date'], date(2026, 2, 14))
-
-        result = views.generate_receivables_for_contract(self.contract, '2026-02')
-        line = result['bill'].lines.get()
-        self.assertEqual(result['created_lines'], 1)
-        self.assertIsNone(line.receivable_plan)
-        self.assertEqual(line.receivable_date, date(2026, 2, 14))
-        self.assertEqual(line.due_date, date(2026, 3, 16))
-
-    def test_direct_trigger_requires_a_rule_or_legacy_plan(self):
-        record = RevenueTriggerRecord(
-            trigger_event='acceptance',
-            actual_trigger_date=date(2026, 2, 12),
-            status='confirmed',
-            source_system='REVENUE_SYS',
-        )
-        with self.assertRaises(ValidationError):
-            record.full_clean()
 
     def test_receivable_event_prefers_line_level_dates(self):
         self.receivable_line.receivable_date = date(2026, 1, 20)
@@ -1261,3 +1296,47 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(second['skipped_lines'], 1)
         self.assertEqual(RevenueReceivableBill.objects.filter(contract=self.contract, billing_period='2026-02').count(), 1)
         self.assertEqual(RevenueReceivableLine.objects.filter(bill=bill).count(), 1)
+
+    def test_anniversary_mode_form_api_and_filter(self):
+        self.billing_rule.billing_cycle_mode = 'anniversary'
+        self.billing_rule.full_clean()
+        self.billing_rule.save()
+        self.assertIn('billing_cycle_mode', forms.RevenueBillingRuleForm().fields)
+        serializer = api_serializers.RevenueBillingRuleSerializer(self.billing_rule)
+        self.assertEqual(serializer.data['billing_cycle_mode'], 'anniversary')
+        serializer = api_serializers.RevenueBillingRuleSerializer(
+            self.billing_rule, data={'billing_cycle_mode': 'invalid'}, partial=True,
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('billing_cycle_mode', serializer.errors)
+        filtered = filtersets.RevenueBillingRuleFilterSet(
+            {'billing_cycle_mode': 'anniversary'}, queryset=RevenueBillingRule.objects.all(),
+        )
+        self.assertIn(self.billing_rule, filtered.qs)
+
+    def test_billed_anniversary_rule_protects_rule_and_contract_line_anchor(self):
+        self.billing_rule.billing_cycle_mode = 'anniversary'
+        self.billing_rule.save()
+        self.segment.receivable_line = self.receivable_line
+        self.segment.save()
+        self.billing_rule.valid_from = date(2026, 1, 15)
+        with self.assertRaises(ValidationError):
+            self.billing_rule.full_clean()
+        self.billing_rule.refresh_from_db()
+        self.billing_rule.billing_cycle_mode = 'calendar'
+        with self.assertRaises(ValidationError):
+            self.billing_rule.full_clean()
+        self.contract_line.valid_from = date(2026, 1, 15)
+        with self.assertRaises(ValidationError):
+            self.contract_line.full_clean()
+
+    def test_anniversary_mode_rejected_for_stage_rule_by_api(self):
+        serializer = api_serializers.RevenueBillingRuleSerializer(
+            self.billing_rule, data={
+                'rule_type': 'one_time', 'billing_cycle_mode': 'anniversary',
+                'billing_cycle': '', 'billing_direction': '', 'bill_generation_day': None,
+
+            }, partial=True,
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn('billing_cycle_mode', serializer.errors)

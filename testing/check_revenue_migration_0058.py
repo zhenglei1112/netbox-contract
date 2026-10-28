@@ -1,4 +1,4 @@
-"""Exercise the actual 0058 operations on a minimal historical SQLite schema."""
+"""Exercise the actual 0058 operations on a empty SQLite schema."""
 import importlib.util
 from pathlib import Path
 
@@ -48,33 +48,9 @@ def run(scenario):
     with connection.schema_editor() as editor:
         for model in state.apps.get_models():
             editor.create_model(model)
-    get = lambda name: state.apps.get_model('netbox_contract', name)
-    if scenario != 'empty':
-        get('RevenueContractLine').objects.create(pk=26)
-        get('RevenueBillingRule').objects.create(pk=30, contract_line_id=26)
-        get('RevenueReceivablePlan').objects.create(pk=40, billing_rule_id=30, contract_line_id=26)
-        for key, rule in [(51, 30), (52, None)]:
-            get('RevenueTriggerRecord').objects.create(pk=key, plan_id=40, billing_rule_id=rule, actual_trigger_date='2026-08-01')
-        get('RevenueReceivableLine').objects.create(pk=60, receivable_plan_id=40, idempotent_key='legacy-key')
-        get('RevenueAdjustmentRecord').objects.create(pk=70, plan_id=40)
-        if scenario == 'ambiguous':
-            get('RevenueReceivableLine').objects.create(pk=61, receivable_plan_id=40, idempotent_key='second-key')
-    try:
-        with connection.schema_editor() as editor:
-            final = module.Migration('0058', 'netbox_contract').apply(state, editor)
-    except RuntimeError as exc:
-        assert scenario == 'ambiguous' and 'adjustment 70' in str(exc), str(exc)
-        assert get('RevenueReceivablePlan').objects.count() == 1
-        assert get('RevenueAdjustmentRecord').objects.get(pk=70).receivable_line_id is None
-        assert 'contract_line_id' not in {c.name for c in connection.introspection.get_table_description(connection.cursor(), 'netbox_contract_revenuetriggerrecord')}
-        print('ambiguous: transaction rolled back, legacy data retained')
-        return
-    assert scenario != 'ambiguous'
-    if scenario != 'empty':
-        Trigger = final.apps.get_model('netbox_contract', 'RevenueTriggerRecord')
-        assert list(Trigger.objects.order_by('pk').values_list('contract_line_id', 'billing_rule_id', 'event_code')) == [
-            (26, 30, 'legacy-trigger-51'), (26, 30, 'legacy-trigger-52')]
-        assert final.apps.get_model('netbox_contract', 'RevenueAdjustmentRecord').objects.get(pk=70).receivable_line_id == 60
+    with connection.schema_editor() as editor:
+        final = module.Migration('0058', 'netbox_contract').apply(state, editor)
+    assert ('netbox_contract', 'revenuereceivableplan') not in final.models
     connection.check_constraints()
     print(scenario + ': full migration applied successfully')
 

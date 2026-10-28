@@ -2,6 +2,8 @@ import datetime
 from datetime import timedelta
 from decimal import Decimal
 
+from django.core.validators import MinValueValidator
+
 from dcim.choices import DeviceStatusChoices, SiteStatusChoices
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -18,6 +20,8 @@ from netbox.models.features import ContactsMixin
 from utilities.choices import ChoiceSet
 from utilities.fields import ColorField
 from virtualization.choices import VirtualMachineStatusChoices
+
+from .services.revenue_pricing import AMOUNT_METHOD_CHOICES, PRICING_CHOICES, line_amount
 
 User = get_user_model()
 
@@ -98,7 +102,12 @@ class ContractBaseModel(NetBoxModel):
                 value = getattr(self, field.name)
                 if isinstance(value, datetime.datetime) and timezone.is_aware(value):
                     setattr(self, field.name, value.astimezone(datetime.timezone.utc))
-        super().save(*args, **kwargs)
+        from .services.revenue_pricing_state import GUARDED_MODELS, save_guarded
+        if type(self).__name__ in ('RevenueReceivableLine', 'RevenueReceivableBill') and kwargs.get('update_fields'):
+            kwargs['update_fields'] = set(kwargs['update_fields']) | {'net_amount'}
+        if type(self).__name__ in GUARDED_MODELS:
+            return save_guarded(self, lambda: super(ContractBaseModel, self).save(*args, **kwargs))
+        return super().save(*args, **kwargs)
 
 
 class ContractType(ContractBaseModel):
@@ -486,14 +495,11 @@ class RevenueProjectTypeChoices(ChoiceSet):
 class RevenueProjectStatusChoices(ChoiceSet):
     key = 'RevenueProject.status'
     CHOICES = [
-        ('draft', _('草稿'), 'grey'),
-        ('approved', _('已审批'), 'blue'),
-        ('executing', _('执行中'), 'cyan'),
-        ('delivered', _('已交付'), 'purple'),
-        ('operating', _('运营中'), 'green'),
+        ('pending', _('待启动'), 'grey'),
+        ('in_progress', _('进行中'), 'green'),
         ('suspended', _('暂停'), 'orange'),
-        ('terminated', _('终止'), 'red'),
-        ('archived', _('归档'), 'grey'),
+        ('completed', _('已完成'), 'blue'),
+        ('terminated', _('已终止'), 'red'),
     ]
 
 
@@ -587,13 +593,6 @@ class RevenueBillingRuleTypeChoices(ChoiceSet):
     ]
 
 
-class RevenueBillingTriggerEventChoices(ChoiceSet):
-    key = 'RevenueBillingRule.trigger_event'
-    CHOICES = [
-        ('activation', _('\u5f00\u901a'), 'blue'),
-        ('acceptance', _('\u9a8c\u6536'), 'green'),
-        ('delivery', _('\u4ea4\u4ed8'), 'purple'),
-    ]
 
 
 class RevenueBillingCycleChoices(ChoiceSet):
@@ -602,6 +601,14 @@ class RevenueBillingCycleChoices(ChoiceSet):
         ('month', _('\u6708\u5ea6'), 'blue'),
         ('quarter', _('\u5b63\u5ea6'), 'purple'),
         ('year', _('\u5e74\u5ea6'), 'green'),
+    ]
+
+
+class RevenueBillingCycleModeChoices(ChoiceSet):
+    key = 'RevenueBillingRule.billing_cycle_mode'
+    CHOICES = [
+        ('calendar', _('自然周期'), 'blue'),
+        ('anniversary', _('服务起始日滚动（对日）'), 'purple'),
     ]
 
 
@@ -631,12 +638,6 @@ class RevenueRoundingPrecisionChoices(ChoiceSet):
     ]
 
 
-class RevenueStageAmountModeChoices(ChoiceSet):
-    key = 'RevenueBillingRule.stage_amount_mode'
-    CHOICES = [
-        ('full', _('单次全额'), 'blue'),
-        ('per_event', _('分批交付'), 'purple'),
-    ]
 
 
 class RevenueLineStatusActiveChoices(ChoiceSet):
@@ -647,34 +648,10 @@ class RevenueLineStatusActiveChoices(ChoiceSet):
     ]
 
 
-class RevenueTriggerRecordStatusChoices(ChoiceSet):
-    key = 'RevenueTriggerRecord.status'
-    CHOICES = [
-        ('pending', _('待确认'), 'yellow'),
-        ('confirmed', _('已确认'), 'green'),
-        ('canceled', _('已取消'), 'red'),
-    ]
 
 
-class RevenueAdjustmentTypeChoices(ChoiceSet):
-    key = 'RevenueAdjustmentRecord.adjustment_type'
-    CHOICES = [
-        ('sla_deduction', _('SLA扣款'), 'red'),
-        ('delay_compensation', _('延期赔偿'), 'orange'),
-        ('discount', _('折扣'), 'yellow'),
-        ('refund', _('退款'), 'purple'),
-        ('write_off', _('红冲/核销'), 'blue'),
-        ('other', _('其他'), 'grey'),
-    ]
 
 
-class RevenueAdjustmentStatusChoices(ChoiceSet):
-    key = 'RevenueAdjustmentRecord.status'
-    CHOICES = [
-        ('draft', _('草稿'), 'grey'),
-        ('confirmed', _('已确认'), 'green'),
-        ('canceled', _('已取消'), 'red'),
-    ]
 
 class RevenueConfirmStatusChoices(ChoiceSet):
     key = 'RevenueReceivableBill.confirm_status'
@@ -766,7 +743,6 @@ class RevenueSourceSystemChoices(ChoiceSet):
     key = 'Revenue.source_system'
     CHOICES = [
         ('SAMPLE_DATA', _('\u6837\u4f8b\u6570\u636e'), 'grey'),
-        ('LEGACY_LEDGER', _('合同台账迁移'), 'grey'),
         ('REVENUE_SYS', _('\u6536\u5165\u7cfb\u7edf'), 'green'),
         ('BANK_FLOW', _('\u94f6\u884c\u6d41\u6c34'), 'blue'),
     ]
@@ -843,9 +819,21 @@ class RevenueProject(ContractBaseModel):
     business_owner = models.CharField(max_length=100, verbose_name=_('商务负责人'))
     project_type = models.CharField(max_length=50, choices=RevenueProjectTypeChoices, verbose_name=_('项目类型'))
     status = models.CharField(max_length=50, choices=RevenueProjectStatusChoices, verbose_name=_('状态'))
-    accumulated_receivable = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    accumulated_invoice = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    accumulated_receipt = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    @property
+    def accumulated_receivable(self):
+        from .services.revenue_project_totals import project_total
+        return project_total(self, 'accumulated_receivable')
+
+    @property
+    def accumulated_invoice(self):
+        from .services.revenue_project_totals import project_total
+        return project_total(self, 'accumulated_invoice')
+
+    @property
+    def accumulated_receipt(self):
+        from .services.revenue_project_totals import project_total
+        return project_total(self, 'accumulated_receipt')
 
     class Meta:
         ordering = ('name',)
@@ -979,6 +967,8 @@ class RevenueContractVersion(ContractBaseModel):
 
 
 class RevenueContractLine(ContractBaseModel):
+    pricing_mode = models.CharField(max_length=20, choices=PRICING_CHOICES, default='unit', verbose_name=_('计价方式'))
+    agreed_amount = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True, verbose_name=_('合同项金额'))
     contract = models.ForeignKey(RevenueContract, on_delete=models.CASCADE, related_name='lines')
     contract_version = models.ForeignKey(RevenueContractVersion, on_delete=models.PROTECT, related_name='lines')
     project = models.ForeignKey(RevenueProject, on_delete=models.PROTECT, related_name='contract_lines')
@@ -989,23 +979,32 @@ class RevenueContractLine(ContractBaseModel):
         blank=True,
         null=True,
     )
-    order_id = models.CharField(max_length=100, blank=True)
     product_category = models.CharField(max_length=50, choices=RevenueProductCategoryChoices)
-    charge_item = models.CharField(max_length=200)
-    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
-    quantity = models.DecimalField(max_digits=14, decimal_places=2)
-    unit = models.CharField(max_length=50)
+    charge_item = models.CharField(max_length=200, verbose_name=_('合同项名称'))
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True, verbose_name=_('单价'))
+    quantity = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True, verbose_name=_('数量'))
+    unit = models.CharField(max_length=50, blank=True, verbose_name=_('单位'))
     valid_from = models.DateField()
     valid_to = models.DateField(blank=True, null=True)
     status = models.CharField(max_length=50, choices=RevenueLineStatusChoices)
 
     class Meta:
         ordering = ('contract', 'charge_item')
+        constraints = [models.CheckConstraint(
+            condition=(
+                models.Q(pricing_mode='fixed', agreed_amount__gt=0, agreed_amount__isnull=False,
+                         unit_price__isnull=True, quantity__isnull=True, unit='')
+            ) | (
+                models.Q(pricing_mode='unit', agreed_amount__isnull=True, unit_price__gte=0,
+                         unit_price__isnull=False, quantity__gt=0, quantity__isnull=False) & ~models.Q(unit='')
+            ), name='revenue_line_valid_pricing')]
         verbose_name = _('收入合同项')
         verbose_name_plural = _('收入合同项')
 
     def clean(self):
         super().clean()
+        from .services.revenue_pricing_state import validate_instance
+        validate_instance(self)
         if self.contract_version_id and self.contract_id and self.contract_version.contract_id != self.contract_id:
             raise ValidationError(_('合同项版本必须属于所选合同。'))
         if self.project_id and self.contract_id and self.project.customer_id != self.contract.customer_id:
@@ -1017,24 +1016,31 @@ class RevenueContractLine(ContractBaseModel):
                 raise ValidationError(_('合同项订单必须属于所选项目。'))
         if self.valid_to and self.valid_to < self.valid_from:
             raise ValidationError(_('合同项失效日期不能早于生效日期。'))
+        if self.pk:
+            old_start = RevenueContractLine.objects.filter(pk=self.pk).values_list('valid_from', flat=True).first()
+            if old_start != self.valid_from and self.billing_rules.filter(
+                rule_type='recurring', billing_cycle_mode='anniversary', valid_from__isnull=True,
+                billing_segments__receivable_line__status='active',
+            ).exists():
+                raise ValidationError({'valid_from': _('合同项起始日已作为有效出账对日规则的锚点，不可修改。')})
+
     def __str__(self):
         return f'{self.contract.contract_code} {self.charge_item}'
+
+    @property
+    def calculated_amount(self):
+        return line_amount(self)
 
     def get_absolute_url(self):
         return reverse('plugins:netbox_contract:revenuecontractline', args=[self.pk])
 
 
 class RevenueBillingRule(ContractBaseModel):
+    receivable_date = models.DateField(blank=True, null=True, verbose_name=_('应收日期'))
+    amount_method = models.CharField(max_length=30, choices=AMOUNT_METHOD_CHOICES, default='recurring', verbose_name=_('金额算法'))
     contract_line = models.ForeignKey(RevenueContractLine, on_delete=models.CASCADE, related_name='billing_rules')
     contract_version = models.ForeignKey(RevenueContractVersion, on_delete=models.PROTECT, related_name='billing_rules')
     rule_type = models.CharField(max_length=50, choices=RevenueBillingRuleTypeChoices)
-    stage_amount_mode = models.CharField(
-        max_length=50,
-        choices=RevenueStageAmountModeChoices,
-        default='full',
-        blank=True,
-        verbose_name=_('阶段金额模式'),
-    )
     fixed_amount = models.DecimalField(
         max_digits=14,
         decimal_places=2,
@@ -1080,12 +1086,11 @@ class RevenueBillingRule(ContractBaseModel):
         null=True,
         verbose_name=_('生效截止日'),
     )
-    trigger_event = models.CharField(max_length=50, choices=RevenueBillingTriggerEventChoices, blank=True)
-    trigger_offset_days = models.PositiveIntegerField(
-        default=0,
-        help_text=_('阶段或一次性规则在业务事件确认后，延后多少天形成应收。'),
-    )
     billing_cycle = models.CharField(max_length=50, choices=RevenueBillingCycleChoices, blank=True)
+    billing_cycle_mode = models.CharField(
+        max_length=50, choices=RevenueBillingCycleModeChoices, default='calendar',
+        verbose_name=_('周期模式'),
+    )
     billing_direction = models.CharField(max_length=50, choices=RevenueBillingDirectionChoices, blank=True)
     billing_month_offset = models.IntegerField(
         blank=True,
@@ -1113,18 +1118,24 @@ class RevenueBillingRule(ContractBaseModel):
 
     def clean(self):
         super().clean()
+        from .services.revenue_pricing_state import validate_instance
+        validate_instance(self)
+        if self.billing_cycle_mode not in ('calendar', 'anniversary'):
+            raise ValidationError({'billing_cycle_mode': _('无效的周期模式。')})
+        if self.rule_type != 'recurring' and self.billing_cycle_mode != 'calendar':
+            raise ValidationError({'billing_cycle_mode': _('对日模式仅适用于周期性计费。')})
         if self.rule_type == 'recurring':
             if (
                 not self.billing_cycle
                 or not self.billing_direction
                 or self.bill_generation_day is None
-                or self.trigger_event
-                or self.trigger_offset_days
             ):
                 raise ValidationError(_('周期性计费规则必须且只能填写计费周期、计费方向和账单生成日。'))
         elif self.rule_type in ('milestone', 'one_time'):
-            if self.billing_cycle or self.billing_direction or self.bill_generation_day is not None or not self.trigger_event:
-                raise ValidationError(_('阶段性和一次性计费规则必须且只能填写触发节点。'))
+            if self.billing_cycle or self.billing_direction or self.bill_generation_day is not None:
+                raise ValidationError(_('阶段性和一次性计费规则不使用周期设置。'))
+            if not self.receivable_date and (not self.pk or (self.is_active and self.status == 'effective')):
+                raise ValidationError({'receivable_date': _('请填写应收日期。')})
 
         if self.rule_type == 'recurring' and self.is_active and self.status == 'effective':
             other_rules = RevenueBillingRule.objects.filter(
@@ -1150,16 +1161,25 @@ class RevenueBillingRule(ContractBaseModel):
                 old = RevenueBillingRule.objects.filter(pk=self.pk).first()
                 if old:
                     frozen_fields = [
-                        'rule_type', 'stage_amount_mode', 'billing_cycle',
+                        'rule_type', 'billing_cycle', 'billing_cycle_mode',
+                        'receivable_date', 'fixed_amount', 'milestone_percentage', 'amount_method',
+                        'contract_line_id', 'contract_version_id',
                         'billing_direction', 'billing_month_offset',
                         'bill_generation_day', 'is_month_end', 'payment_term_days',
                     ]
+                    if old.billing_cycle_mode == 'anniversary':
+                        frozen_fields.append('valid_from')
+                        if old.valid_from is None and old.contract_line_id != self.contract_line_id:
+                            raise ValidationError(_('已出账对日规则的锚点合同项不可修改。'))
                     for field in frozen_fields:
                         if getattr(old, field) != getattr(self, field):
                             raise ValidationError(_(f'该规则已产生有效出账记录，关键计费字段 [{field}] 已冻结，不可修改。'))
 
     def __str__(self):
-        return f'{self.contract_line} {self.rule_type}'
+        label = f'{self.contract_line} {self.get_rule_type_display()}'
+        if self.rule_type in ('milestone', 'one_time'):
+            return f'{label} {self.receivable_date or "待补日期"}'
+        return label
 
     def get_absolute_url(self):
         return reverse('plugins:netbox_contract:revenuebillingrule', args=[self.pk])
@@ -1196,185 +1216,8 @@ class RevenueBillingSegment(ContractBaseModel):
         return reverse('plugins:netbox_contract:revenuebillingsegment', args=[self.pk])
 
 
-class RevenueTriggerRecord(ContractBaseModel):
-    contract_line = models.ForeignKey(
-        RevenueContractLine,
-        on_delete=models.CASCADE,
-        related_name='trigger_records',
-        verbose_name=_('合同项'),
-    )
-    billing_rule = models.ForeignKey(
-        RevenueBillingRule,
-        on_delete=models.CASCADE,
-        related_name='trigger_records',
-        verbose_name=_('计费规则'),
-    )
-    event_code = models.CharField(max_length=100, verbose_name=_('事件编号/单据号'))
-    trigger_event = models.CharField(max_length=50, choices=RevenueBillingTriggerEventChoices, verbose_name=_('触发节点'))
-    expected_trigger_date = models.DateField(blank=True, null=True, verbose_name=_('预计触发日期'))
-    actual_trigger_date = models.DateField(blank=True, null=True, verbose_name=_('实际触发日期'))
-    event_amount = models.DecimalField(max_digits=14, decimal_places=2, blank=True, null=True, verbose_name=_('确认金额'))
-    event_percentage = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True, verbose_name=_('确认比例%'))
-    status = models.CharField(max_length=50, choices=RevenueTriggerRecordStatusChoices, default='pending', verbose_name=_('事件状态'))
-    source_system = models.CharField(max_length=50, choices=RevenueSourceSystemChoices, blank=True, default='manual', verbose_name=_('来源系统'))
-    external_id = models.CharField(max_length=100, blank=True, verbose_name=_('外部标识'))
-    notes = models.TextField(blank=True, verbose_name=_('备注说明'))
-
-    class Meta:
-        ordering = ('billing_rule', '-created')
-        constraints = [
-            models.UniqueConstraint(
-                fields=['billing_rule', 'event_code'],
-                name='unique_rule_event_code',
-            ),
-        ]
-        verbose_name = _('收入应收触发记录')
-        verbose_name_plural = _('收入应收触发记录')
-
-    def clean(self):
-        super().clean()
-        if self.billing_rule_id:
-            if not self.contract_line_id:
-                self.contract_line = self.billing_rule.contract_line
-            elif self.contract_line_id != self.billing_rule.contract_line_id:
-                raise ValidationError(_('触发记录的合同项必须与所选计费规则一致。'))
-            if not self.trigger_event:
-                self.trigger_event = self.billing_rule.trigger_event
-            elif self.trigger_event != self.billing_rule.trigger_event:
-                raise ValidationError(_('触发记录的触发节点必须与计费规则一致。'))
-
-        if self.status == 'confirmed' and not self.actual_trigger_date:
-            raise ValidationError(_('已确认的触发记录必须填写实际触发日期。'))
-
-        # 出账冻结防护
-        if self.pk:
-            has_active_lines = self.receivable_lines.filter(status='active').exists()
-            if has_active_lines:
-                original = RevenueTriggerRecord.objects.get(pk=self.pk)
-                if self.status == 'canceled':
-                    raise ValidationError(_('该事件已生成有效应收明细，禁止直接取消。必须先作废或冲销对应账单。'))
-                for field in ('event_code', 'actual_trigger_date', 'event_amount'):
-                    if getattr(self, field) != getattr(original, field):
-                        raise ValidationError(_(f'该事件已出账，禁止修改身份及金额字段：{field}。'))
-
-        # 额度强管控校验
-        if self.billing_rule_id:
-            rule = self.billing_rule
-            cap = rule.total_cap_amount
-            if cap and cap > Decimal('0'):
-                this_amount = self.event_amount
-                if this_amount is None:
-                    if self.event_percentage and rule.unit_price and rule.quantity:
-                        base = rule.unit_price * rule.quantity
-                        this_amount = (base * self.event_percentage / Decimal('100')).quantize(Decimal('0.01'))
-                    elif rule.fixed_amount:
-                        this_amount = rule.fixed_amount
-                    elif rule.unit_price and rule.quantity:
-                        this_amount = rule.unit_price * rule.quantity
-                    else:
-                        this_amount = Decimal('0')
-
-                # 统计其他已消耗、已确认、已预计金额
-                from netbox_contract.models import RevenueReceivableLine
-                billed_sum = RevenueReceivableLine.objects.filter(
-                    billing_rule=rule,
-                    status='active',
-                ).exclude(trigger_record=self).aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
-
-                other_confirmed_and_estimated = RevenueTriggerRecord.objects.filter(
-                    billing_rule=rule,
-                    status__in=['confirmed', 'pending'],
-                ).exclude(pk=self.pk).exclude(
-                    receivable_lines__status='active',
-                ).aggregate(total=models.Sum('event_amount'))['total'] or Decimal('0')
-
-                if billed_sum + other_confirmed_and_estimated + (this_amount or Decimal('0')) > cap:
-                    avail = max(Decimal('0'), cap - billed_sum - other_confirmed_and_estimated)
-                    raise ValidationError(_(f'事件金额 ({this_amount}) 超出计费规则总限额 ({cap})。当前最大可用额度为 {avail} 元。'))
-
-    def save(self, *args, **kwargs):
-        with transaction.atomic():
-            if self.billing_rule_id:
-                contract_line = self.contract_line or self.billing_rule.contract_line
-                if contract_line and contract_line.contract_id:
-                    RevenueContract.objects.select_for_update().get(pk=contract_line.contract_id)
-                locked_rule = RevenueBillingRule.objects.select_for_update().get(pk=self.billing_rule_id)
-                cap = locked_rule.total_cap_amount
-                if cap and cap > Decimal('0'):
-                    this_amount = self.event_amount
-                    if this_amount is None:
-                        if self.event_percentage and locked_rule.unit_price and locked_rule.quantity:
-                            base = locked_rule.unit_price * locked_rule.quantity
-                            this_amount = (base * self.event_percentage / Decimal('100')).quantize(Decimal('0.01'))
-                        elif locked_rule.fixed_amount:
-                            this_amount = locked_rule.fixed_amount
-                        elif locked_rule.unit_price and locked_rule.quantity:
-                            this_amount = locked_rule.unit_price * locked_rule.quantity
-                        else:
-                            this_amount = Decimal('0')
-
-                    billed_sum = RevenueReceivableLine.objects.filter(
-                        billing_rule=locked_rule,
-                        status='active',
-                    ).exclude(trigger_record=self).aggregate(total=models.Sum('amount'))['total'] or Decimal('0')
-
-                    other_confirmed_and_estimated = RevenueTriggerRecord.objects.filter(
-                        billing_rule=locked_rule,
-                        status__in=['confirmed', 'pending'],
-                    ).exclude(pk=self.pk).exclude(
-                        receivable_lines__status='active',
-                    ).aggregate(total=models.Sum('event_amount'))['total'] or Decimal('0')
-
-                    if billed_sum + other_confirmed_and_estimated + (this_amount or Decimal('0')) > cap:
-                        avail = max(Decimal('0'), cap - billed_sum - other_confirmed_and_estimated)
-                        raise ValidationError(_(f'事件金额 ({this_amount}) 超出计费规则总限额 ({cap})。当前最大可用额度为 {avail} 元。'))
-            super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f'{self.billing_rule} [{self.event_code}] {self.get_trigger_event_display()}'
-
-    def get_absolute_url(self):
-        return reverse('plugins:netbox_contract:revenuetriggerrecord', args=[self.pk])
 
 
-class RevenueAdjustmentRecord(ContractBaseModel):
-    receivable_line = models.ForeignKey(
-        'RevenueReceivableLine',
-        on_delete=models.PROTECT,
-        related_name='adjustment_records',
-        verbose_name=_('应收明细'),
-    )
-    adjustment_type = models.CharField(max_length=50, choices=RevenueAdjustmentTypeChoices, verbose_name=_('调整类型'))
-    adjustment_date = models.DateField(verbose_name=_('调整日期'))
-    amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name=_('调整金额'))
-    reason = models.TextField(verbose_name=_('调整原因'))
-    source_system = models.CharField(max_length=50, choices=RevenueSourceSystemChoices, blank=True, default='manual', verbose_name=_('来源系统'))
-    external_id = models.CharField(max_length=100, blank=True, verbose_name=_('外部标识'))
-    status = models.CharField(max_length=50, choices=RevenueAdjustmentStatusChoices, default='draft', verbose_name=_('状态'))
-
-    class Meta:
-        ordering = ('-adjustment_date', '-created')
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(amount__gt=0) | models.Q(amount__lt=0),
-                name='revenue_adjustment_nonzero',
-            ),
-        ]
-        verbose_name = _('收入应收调整记录')
-        verbose_name_plural = _('收入应收调整记录')
-
-    def clean(self):
-        super().clean()
-        if not self.receivable_line_id:
-            raise ValidationError(_('调整记录必须关联具体的应收明细。'))
-        if self.amount == 0:
-            raise ValidationError(_('调整金额不能为零。'))
-
-    def __str__(self):
-        return f'{self.receivable_line} {self.get_adjustment_type_display()} {self.amount}'
-
-    def get_absolute_url(self):
-        return reverse('plugins:netbox_contract:revenueadjustmentrecord', args=[self.pk])
 
 class RevenueReceivableBill(ContractBaseModel):
     bill_code = models.CharField(max_length=100, unique=True)
@@ -1385,8 +1228,10 @@ class RevenueReceivableBill(ContractBaseModel):
     receivable_date = models.DateField()
     due_date = models.DateField()
     amount = models.DecimalField(max_digits=14, decimal_places=2)
-    adjusted_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    net_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    sla_deduction = models.DecimalField(
+        max_digits=14, decimal_places=2, default=0, editable=False, verbose_name=_('SLA扣款'),
+    )
+    net_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, editable=False)
     invoiced_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     receipted_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     confirm_status = models.CharField(max_length=50, choices=RevenueConfirmStatusChoices)
@@ -1414,11 +1259,18 @@ class RevenueReceivableBill(ContractBaseModel):
 
     class Meta:
         ordering = ('-receivable_date',)
+        constraints = [models.CheckConstraint(
+            condition=models.Q(sla_deduction__gte=0, sla_deduction__lte=models.F('amount'))
+            & models.Q(net_amount=models.F('amount') - models.F('sla_deduction')),
+            name='revenue_bill_valid_sla_amounts',
+        )]
         verbose_name = _('收入应收账单')
         verbose_name_plural = _('收入应收账单')
 
     def clean(self):
         super().clean()
+        from .services.revenue_pricing_state import validate_instance
+        validate_instance(self)
         if self.confirm_status == 'canceled' and self.pk:
             if RevenueInvoiceMapping.objects.filter(receivable_line__bill=self, status='active').exists():
                 raise ValidationError(_('该账单存在有效的发票映射，无法作废。'))
@@ -1455,14 +1307,6 @@ class RevenueReceivableLine(ContractBaseModel):
     bill = models.ForeignKey(RevenueReceivableBill, on_delete=models.CASCADE, related_name='lines', verbose_name=_('应收账单'))
     contract_line = models.ForeignKey(RevenueContractLine, on_delete=models.PROTECT, related_name='receivable_lines', verbose_name=_('合同项'))
     billing_rule = models.ForeignKey(RevenueBillingRule, on_delete=models.PROTECT, related_name='receivable_lines', verbose_name=_('计费规则'))
-    trigger_record = models.ForeignKey(
-        'RevenueTriggerRecord',
-        on_delete=models.SET_NULL,
-        related_name='receivable_lines',
-        blank=True,
-        null=True,
-        verbose_name=_('触发记录'),
-    )
     status = models.CharField(
         max_length=50,
         choices=RevenueLineStatusActiveChoices,
@@ -1472,11 +1316,14 @@ class RevenueReceivableLine(ContractBaseModel):
     canonical_period = models.CharField(max_length=50, blank=True, default='', verbose_name=_('服务账期'))
     start_date = models.DateField(verbose_name=_('计费开始日'))
     end_date = models.DateField(verbose_name=_('计费截止日'))
-    receivable_date = models.DateField(blank=True, null=True, verbose_name=_('应收日期'))
-    due_date = models.DateField(blank=True, null=True, verbose_name=_('到期日期'))
+    receivable_date = models.DateField(verbose_name=_('应收日期'))
+    due_date = models.DateField(verbose_name=_('到期日期'))
     amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name=_('原始金额/额度消耗'))
-    adjusted_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, verbose_name=_('调整金额'))
-    net_amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name=_('应收净额'))
+    sla_deduction = models.DecimalField(
+        max_digits=14, decimal_places=2, default=0, validators=[MinValueValidator(0)],
+        verbose_name=_('SLA扣款'), help_text=_('填写非负扣款金额，应收净额自动计算。'),
+    )
+    net_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0, editable=False, verbose_name=_('应收净额'))
     risk_status = models.CharField(max_length=50, choices=RevenueRiskStatusChoices, default='normal', verbose_name=_('风险状态'))
     idempotent_key = models.CharField(max_length=255, verbose_name=_('幂等批次标识'))
     calculation_snapshot = models.JSONField(default=dict, blank=True, verbose_name=_('计算依据快照'))
@@ -1489,16 +1336,23 @@ class RevenueReceivableLine(ContractBaseModel):
                 condition=models.Q(status='active'),
                 name='unique_active_receivable_line_idempotent_key',
             ),
+            models.CheckConstraint(
+                condition=models.Q(sla_deduction__gte=0, sla_deduction__lte=models.F('amount'))
+                & models.Q(net_amount=models.F('amount') - models.F('sla_deduction')),
+                name='revenue_line_valid_sla_amounts',
+            ),
         ]
         verbose_name = _('收入应收明细')
         verbose_name_plural = _('收入应收明细')
 
     def clean(self):
         super().clean()
+        from .services.revenue_pricing_state import validate_instance
+        validate_instance(self)
         if self.receivable_date and self.due_date and self.due_date < self.receivable_date:
             raise ValidationError(_('应收明细到期日不能早于应收形成日。'))
-        if self.net_amount != self.amount + self.adjusted_amount:
-            raise ValidationError(_('应收明细净额必须等于原始金额加修正金额。'))
+        if self.net_amount != self.amount - self.sla_deduction:
+            raise ValidationError(_('应收明细净额必须等于原始金额减SLA扣款。'))
         if self.billing_rule_id and self.contract_line_id:
             if self.billing_rule.contract_line_id != self.contract_line_id:
                 raise ValidationError(_('应收明细的计费规则必须属于所选合同项。'))
@@ -1603,6 +1457,8 @@ class RevenueInvoiceMapping(ContractBaseModel):
         with transaction.atomic():
             if self.status == 'active' and self.receivable_line_id:
                 line = RevenueReceivableLine.objects.select_for_update().select_related('bill').get(pk=self.receivable_line_id)
+                self.receivable_line = line
+                self.clean()
                 if line.status != 'active' or line.bill.confirm_status != 'confirmed':
                     raise ValidationError(_('只能对有效且所属账单已确认的应收明细创建发票映射。'))
             super().save(*args, **kwargs)
@@ -1718,6 +1574,8 @@ class RevenueReceiptAllocation(ContractBaseModel):
         with transaction.atomic():
             if self.status == 'active' and self.receivable_line_id:
                 line = RevenueReceivableLine.objects.select_for_update().select_related('bill').get(pk=self.receivable_line_id)
+                self.receivable_line = line
+                self.clean()
                 if line.status != 'active' or line.bill.confirm_status != 'confirmed':
                     raise ValidationError(_('只能对有效且所属账单已确认的应收明细进行回款分配。'))
             super().save(*args, **kwargs)
@@ -1772,8 +1630,6 @@ def _apply_revenue_verbose_names():
         RevenueProject: {
             'name': '名称', 'customer': '客户', 'project_manager': '项目经理', 'sales_owner': '销售负责人',
             'business_owner': '商务负责人', 'project_type': '项目类型', 'status': '状态',
-            'accumulated_receivable': '累计应收金额', 'accumulated_invoice': '累计开票金额',
-            'accumulated_receipt': '累计回款金额',
         },
         RevenueContract: {
             'contract_code': '合同编号', 'name': '合同名称', 'customer': '客户', 'contract_type': '合同计费类型',
@@ -1794,15 +1650,15 @@ def _apply_revenue_verbose_names():
             'start_date': '生效日期', 'end_date': '失效日期', 'status': '状态',
         },
         RevenueContractLine: {
-            'contract': '合同', 'contract_version': '合同版本', 'project': '项目', 'revenue_order': '订单/开工单', 'order_id': '原订单号',
-            'product_category': '产品类别', 'charge_item': '收费项', 'unit_price': '单价',
+            'contract': '合同', 'contract_version': '合同版本', 'project': '项目', 'revenue_order': '订单/开工单',
+            'product_category': '产品类别', 'charge_item': '合同项名称', 'unit_price': '单价',
             'quantity': '数量', 'unit': '单位', 'valid_from': '生效日期', 'valid_to': '失效日期',
             'status': '状态',
         },
         RevenueBillingRule: {
             'contract_line': '合同项', 'contract_version': '合同版本', 'rule_type': '计费方式',
-            'trigger_event': '触发节点', 'trigger_offset_days': '触发后天数',
-            'billing_cycle': '计费周期', 'billing_direction': '计费方向',
+            'receivable_date': '应收日期',
+            'billing_cycle': '计费周期', 'billing_cycle_mode': '周期模式', 'billing_direction': '计费方向',
             'bill_generation_day': '账单生成日', 'proration_rule': '折算规则',
             'rounding_precision': '舍入精度', 'is_active': '是否启用', 'status': '状态',
         },
@@ -1811,30 +1667,19 @@ def _apply_revenue_verbose_names():
             'segment_end': '分段结束', 'unit_price': '单价', 'quantity': '数量', 'amount': '金额',
             'change_trigger': '触发原因', 'billing_rule_snapshot': '计费规则快照',
         },
-        RevenueTriggerRecord: {
-            'contract_line': '合同项', 'billing_rule': '计费规则', 'event_code': '单据号',
-            'trigger_event': '触发节点', 'expected_trigger_date': '预计触发日期',
-            'actual_trigger_date': '实际触发日期', 'event_amount': '确认金额', 'status': '状态',
-            'source_system': '来源系统', 'external_id': '外部系统ID', 'notes': '说明',
-        },
-        RevenueAdjustmentRecord: {
-            'receivable_line': '应收明细', 'adjustment_type': '调整类型',
-            'adjustment_date': '调整日期', 'amount': '调整金额', 'reason': '调整原因',
-            'source_system': '来源系统', 'external_id': '外部系统ID', 'status': '状态',
-        },
         RevenueReceivableBill: {
             'bill_code': '应收账单编号', 'customer': '客户', 'contract': '合同', 'project': '项目',
             'billing_period': '账期', 'receivable_date': '应收日期', 'due_date': '到期日期',
-            'amount': '原始金额', 'adjusted_amount': '修正金额', 'net_amount': '应收净额',
+            'amount': '原始金额', 'sla_deduction': 'SLA扣款', 'net_amount': '应收净额',
             'invoiced_amount': '已开票金额', 'receipted_amount': '已回款金额',
             'confirm_status': '确认状态', 'invoice_status': '开票状态', 'receipt_status': '回款状态',
             'ageing_status': '账龄状态', 'risk_status': '风险状态',
         },
         RevenueReceivableLine: {
             'bill': '应收账单', 'contract_line': '合同项', 'billing_rule': '计费规则',
-            'receivable_plan': '应收计划', 'start_date': '计费开始', 'end_date': '计费结束',
+            'start_date': '计费开始', 'end_date': '计费结束',
             'receivable_date': '应收日期', 'due_date': '到期日期', 'amount': '原始金额',
-            'adjusted_amount': '修正金额', 'net_amount': '应收净额', 'risk_status': '风险状态',
+            'sla_deduction': 'SLA扣款', 'net_amount': '应收净额', 'risk_status': '风险状态',
             'idempotent_key': '幂等键',
         },
         RevenueInvoice: {

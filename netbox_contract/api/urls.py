@@ -24,8 +24,6 @@ router.register('revenue-contract-versions', views.RevenueContractVersionViewSet
 router.register('revenue-contract-lines', views.RevenueContractLineViewSet)
 router.register('revenue-billing-rules', views.RevenueBillingRuleViewSet)
 router.register('revenue-billing-segments', views.RevenueBillingSegmentViewSet)
-router.register('revenue-trigger-records', views.RevenueTriggerRecordViewSet)
-router.register('revenue-adjustment-records', views.RevenueAdjustmentRecordViewSet)
 router.register('revenue-receivable-bills', views.RevenueReceivableBillViewSet)
 router.register('revenue-receivable-lines', views.RevenueReceivableLineViewSet)
 router.register('revenue-invoices', views.RevenueInvoiceViewSet)

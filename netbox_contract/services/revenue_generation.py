@@ -14,25 +14,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .revenue_pricing import active_receivable
+
 
 ZERO = Decimal('0')
 CENT = Decimal('0.01')
 STAGE_RULE_TYPES = frozenset(('milestone', 'one_time'))
-
-
-@dataclass(frozen=True)
-class TriggerFact:
-    """Represents a business event fact (confirmed or estimated)."""
-    billing_rule_id: object
-    trigger_event: str
-    actual_trigger_date: Optional[date] = None
-    expected_trigger_date: Optional[date] = None
-    status: str = 'confirmed'  # pending, confirmed, canceled, draft
-    source_id: str = ''
-    event_code: str = ''
-    event_amount: Optional[Decimal] = None
-    event_percentage: Optional[Decimal] = None
-    pk: Optional[object] = None
 
 
 @dataclass
@@ -52,18 +39,16 @@ class ReceivableBatch:
     amount: Decimal
     receivable_date: Optional[date]
     due_date: Optional[date]
-    schedule_state: str  # firm, estimated, pending_trigger, draft, confirmed
+    schedule_state: str  # firm, estimated, pending_date, draft, confirmed
     can_generate: bool
     skip_reason_code: str
     skip_reason: str
-    trigger_record_id: Optional[object] = None
-    trigger_record: Optional[Any] = None
     segments_data: List[Dict[str, Any]] = field(default_factory=list)
     calculation_basis: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_future(self) -> bool:
-        """Indicates if batch is in the future or pending event confirmation."""
+        """Indicates if the receivable date is missing or in the future."""
         if not self.receivable_date:
             return True
         return self.receivable_date > date.today()
@@ -76,8 +61,6 @@ class ReceivableBatch:
     @property
     def status(self) -> str:
         """Compatible status representation for portfolio and detail views."""
-        if self.schedule_state == 'pending_trigger':
-            return 'untriggered'
         return self.schedule_state
 
     def to_preview_row(self) -> Dict[str, Any]:
@@ -92,16 +75,19 @@ class ReceivableBatch:
             'active_end': self.service_end if self.can_generate else None,
             'billing_period': self.billing_period,
             'amount': self.amount,
-            'idempotent_key': self.idempotent_key if self.can_generate or self.skip_reason_code == 'already_exists' else '',
+            'idempotent_key': (
+                self.idempotent_key if self.can_generate or self.skip_reason_code == 'already_exists' else ''
+            ),
             'will_create': self.can_generate,
             'reason_code': self.skip_reason_code if not self.can_generate else 'ready',
             'reason': self.skip_reason if not self.can_generate else '可生成',
-            'status_label': '待生成' if self.can_generate else ('已存在' if self.skip_reason_code == 'already_exists' else '跳过'),
-            'trigger_fact': self.trigger_record,
-            'trigger_date': getattr(self.trigger_record, 'actual_trigger_date', None) if self.trigger_record else None,
+            'status_label': (
+                '待生成' if self.can_generate else ('已存在' if self.skip_reason_code == 'already_exists' else '跳过')
+            ),
             'receivable_date': self.receivable_date,
             'due_date': self.due_date,
             'batch': self,
+            'calculation_basis': self.calculation_basis,
         }
 
 
@@ -159,6 +145,36 @@ def _add_months(value: date, months: int) -> date:
     year, month_index = divmod(target_index, 12)
     month = month_index + 1
     return date(year, month, min(value.day, monthrange(year, month)[1]))
+
+
+def _cycle_anchor(rule: Any, line: Any) -> date:
+    return _value(rule, 'valid_from') or _value(line, 'valid_from')
+
+
+def _rule_cycle_bounds(d: date, rule: Any, line: Any) -> Tuple[date, date, str]:
+    """Resolve a containing cycle without letting short months move its anchor."""
+    cycle = _value(rule, 'billing_cycle', 'month')
+    if _value(rule, 'billing_cycle_mode', 'calendar') != 'anniversary':
+        return _get_cycle_bounds(d, cycle)
+    anchor = _cycle_anchor(rule, line)
+    interval = {'month': 1, 'quarter': 3, 'year': 12}[cycle]
+    months = (d.year - anchor.year) * 12 + d.month - anchor.month
+    index = months // interval
+    start = _add_months(anchor, index * interval)
+    if start > d:
+        index -= 1
+        start = _add_months(anchor, index * interval)
+    end = _add_months(anchor, (index + 1) * interval) - timedelta(days=1)
+    return start, end, f'{start:%Y-%m}'
+
+
+def _iter_rule_cycles(rule: Any, line: Any, first: date, last: date):
+    """Enumerate complete cycles touching an inclusive date range."""
+    current = first
+    while current <= last:
+        start, end, period = _rule_cycle_bounds(current, rule, line)
+        yield period, start, end
+        current = end + timedelta(days=1)
 
 
 def _round_amount(amount: Decimal, precision: Any = '2') -> Decimal:
@@ -255,16 +271,17 @@ def calculate_receivable_batches(
     contract_lines: Sequence[Any],
     billing_rules: Sequence[Any],
     *,
-    trigger_records: Sequence[Any] = (),
     existing_lines: Sequence[Any] = (),
     today: Optional[date] = None,
     scan_start: Optional[date] = None,
     scan_end: Optional[date] = None,
     billing_period: Optional[str] = None,
+    receivable_start: Optional[date] = None,
+    receivable_end: Optional[date] = None,
 ) -> List[ReceivableBatch]:
     """Single unified entry point producing ReceivableBatch instances.
 
-    Handles recurring rules and stage rules (single milestone & multi-batch delivery).
+    Handles recurring rules and single-date stage rules.
     """
     today = today or date.today()
     batches: List[ReceivableBatch] = []
@@ -272,6 +289,8 @@ def calculate_receivable_batches(
     # Map existing lines by idempotent_key and track active/draft/confirmed status
     existing_by_key: Dict[str, Dict[str, Any]] = {}
     for el in existing_lines:
+        if not active_receivable(el):
+            continue
         key = _value(el, 'idempotent_key')
         if not key:
             continue
@@ -309,43 +328,52 @@ def calculate_receivable_batches(
         if not recurring_rules:
             continue
 
-        periods_to_scan = []
-        if billing_period:
-            p_start, p_end = _period_bounds(billing_period)
-            for rule in recurring_rules:
-                cycle = _value(rule, 'billing_cycle', 'month')
-                c_start, c_end, b_period = _get_cycle_bounds(p_start, cycle)
-                item = (b_period, c_start, c_end)
-                if item not in periods_to_scan:
-                    periods_to_scan.append(item)
-        else:
-            earliest_date = scan_start or line_start or date(today.year, 1, 1)
-            latest_date = scan_end or _add_months(today, 12)
-            cur_date = earliest_date
-            while cur_date <= latest_date:
-                active_rule = next(
-                    (
-                        r for r in recurring_rules
-                        if (_value(r, 'valid_from') or date.min) <= cur_date <= (_value(r, 'valid_to') or date.max)
-                    ),
-                    recurring_rules[0],
-                )
-                cycle = _value(active_rule, 'billing_cycle', 'month')
-                c_start, c_end, b_period = _get_cycle_bounds(cur_date, cycle)
-                item = (b_period, c_start, c_end)
-                if item not in periods_to_scan:
-                    periods_to_scan.append(item)
-                cur_date = c_end + timedelta(days=1)
+        periods_to_scan = set()
+        for rule in recurring_rules:
+            effective_start = max(line_start, _value(rule, 'valid_from') or line_start)
+            effective_end = min(line_end or date.max, _value(rule, 'valid_to') or date.max)
+            if effective_end < effective_start:
+                continue
+            if receivable_start is not None and receivable_end is not None:
+                direction = _value(rule, 'billing_direction', 'postpay')
+                offset = _value(rule, 'billing_month_offset')
+                offset = int(offset) if offset is not None else (0 if direction == 'prepay' else 1)
+                first = _add_months(receivable_start.replace(day=1), -offset)
+                last_month = _add_months(receivable_end.replace(day=1), -offset)
+                last = last_month.replace(day=monthrange(last_month.year, last_month.month)[1])
+                # Both cycles touching a boundary month may have their endpoint there.
+                periods_to_scan.update(_iter_rule_cycles(rule, line, first, last))
+                if direction == 'prepay' and receivable_start <= effective_start <= receivable_end:
+                    start, end, period = _rule_cycle_bounds(effective_start, rule, line)
+                    periods_to_scan.add((period, start, end))
+            elif billing_period:
+                first, last = _period_bounds(billing_period)
+                if _value(rule, 'billing_cycle_mode', 'calendar') == 'anniversary':
+                    for period, start, end in _iter_rule_cycles(rule, line, first, last):
+                        if first <= start <= last:
+                            periods_to_scan.add((period, start, end))
+                else:
+                    start, end, period = _rule_cycle_bounds(first, rule, line)
+                    periods_to_scan.add((period, start, end))
+            else:
+                first = max(scan_start or line_start, effective_start)
+                last = min(scan_end or _add_months(today, 12), effective_end)
+                periods_to_scan.update(_iter_rule_cycles(rule, line, first, last))
 
-        for b_period, c_start, c_end in periods_to_scan:
+        for b_period, c_start, c_end in sorted(periods_to_scan):
             matching_segments = []
             rule_ids = set()
 
             for rule in recurring_rules:
+                rule_bounds = _rule_cycle_bounds(c_start, rule, line)
+                if rule_bounds[:2] != (c_start, c_end):
+                    continue
                 r_start = _value(rule, 'valid_from') or line_start
                 r_end = _value(rule, 'valid_to') or line_end
 
                 act_start = max(c_start, r_start)
+                if line_start:
+                    act_start = max(act_start, line_start)
                 act_end = min(c_end, r_end) if r_end else c_end
                 if line_end:
                     act_end = min(act_end, line_end)
@@ -370,6 +398,8 @@ def calculate_receivable_batches(
                         'snapshot': {
                             'rule_type': 'recurring',
                             'billing_cycle': _value(rule, 'billing_cycle'),
+                            'billing_cycle_mode': _value(rule, 'billing_cycle_mode', 'calendar'),
+                            'cycle_anchor': _cycle_anchor(rule, line).isoformat(),
                             'billing_direction': _value(rule, 'billing_direction'),
                             'proration_rule': _value(rule, 'proration_rule'),
                             'rounding_precision': _value(rule, 'rounding_precision'),
@@ -386,8 +416,11 @@ def calculate_receivable_batches(
             actual_service_start = matching_segments[0]['segment_start']
             actual_service_end = matching_segments[-1]['segment_end']
 
+            prepay_floor = actual_service_start
+            if _value(primary_rule, 'billing_cycle_mode', 'calendar') == 'anniversary':
+                prepay_floor = max(line_start, _value(primary_rule, 'valid_from') or line_start)
             rec_date, due_date = _resolve_billing_dates(
-                primary_rule, c_start, c_end, actual_service_start
+                primary_rule, c_start, c_end, prepay_floor
             )
 
             idempotent_key = (
@@ -433,6 +466,8 @@ def calculate_receivable_batches(
                 skip_reason=skip_reason,
                 segments_data=matching_segments,
                 calculation_basis={
+                    'billing_cycle_mode': _value(primary_rule, 'billing_cycle_mode', 'calendar'),
+                    'cycle_anchor': _cycle_anchor(primary_rule, line).isoformat(),
                     'cycle_start': c_start,
                     'cycle_end': c_end,
                     'segments_count': len(matching_segments),
@@ -442,248 +477,20 @@ def calculate_receivable_batches(
     # -------------------------------------------------------------
     # 2. Process Stage Rules (Milestone & One_Time) per Rule
     # -------------------------------------------------------------
+    from .revenue_stage_dates import calculate_date_batches
     for line_id, line in lines_by_id.items():
-        line_start = _value(line, 'valid_from')
-        line_end = _value(line, 'valid_to')
-        line_rules = rules_by_line.get(line_id, [])
-        stage_rules = [
-            r for r in line_rules
-            if _value(r, 'rule_type') in STAGE_RULE_TYPES
-            and _value(r, 'is_active', True)
-            and _value(r, 'status', 'effective') == 'effective'
+        if _value(line, 'status', 'active') != 'active':
+            continue
+        batches.extend(calculate_date_batches(
+            line, rules_by_line.get(line_id, []), existing_lines,
+            today=today, billing_period=billing_period,
+        ))
+
+    if receivable_start is not None and receivable_end is not None:
+        batches = [
+            batch for batch in batches
+            if batch.receivable_date is None or receivable_start <= batch.receivable_date <= receivable_end
         ]
-
-        for rule in stage_rules:
-            rule_id = _identity(rule)
-            rule_type = _value(rule, 'rule_type')
-            mode = _value(rule, 'stage_amount_mode', 'full')
-            total_cap = _resolve_stage_rule_total_cap(rule, line)
-            offset_days = int(_value(rule, 'trigger_offset_days', 0) or 0)
-            payment_term = int(_value(rule, 'payment_term_days', 30) or 30)
-            target_event = _value(rule, 'trigger_event', '')
-
-            # Filter trigger records belonging to this rule & matching trigger_event
-            matching_events = [
-                ev for ev in trigger_records
-                if str(_value(ev, 'billing_rule_id')) == str(rule_id)
-                and _value(ev, 'trigger_event') == target_event
-                and _value(ev, 'status') not in ('canceled', 'draft')
-            ]
-
-            consumed_billed = ZERO
-            for k, info in existing_by_key.items():
-                if f"-rule-{rule_id}-" in k or f"-{rule_id}-" in k:
-                    consumed_billed += Decimal(str(info['amount']))
-
-            confirmed_unbilled = ZERO
-            estimated_total = ZERO
-
-            # Case: Multiple distinct confirmed dates for a single full-milestone rule -> Ambiguous
-            confirmed_dates = set(
-                _value(ev, 'actual_trigger_date')
-                for ev in matching_events
-                if _value(ev, 'status', 'confirmed') == 'confirmed' and _value(ev, 'actual_trigger_date')
-            )
-            if mode == 'full' and len(confirmed_dates) > 1:
-                # Ambiguous trigger
-                batches.append(ReceivableBatch(
-                    idempotent_key='',
-                    contract_line_id=line_id,
-                    contract_line=line,
-                    billing_rule_ids=(rule_id,),
-                    rule=rule,
-                    rule_type=rule_type,
-                    service_start=None,
-                    service_end=None,
-                    canonical_cycle_start=None,
-                    canonical_cycle_end=None,
-                    billing_period=billing_period or '',
-                    amount=total_cap,
-                    receivable_date=None,
-                    due_date=None,
-                    schedule_state='pending_trigger',
-                    can_generate=False,
-                    skip_reason_code='ambiguous_trigger',
-                    skip_reason='存在多个不同的已确认触发日期',
-                ))
-                continue
-
-            events_to_process = list(matching_events)
-
-            # If no matching events found
-            if not events_to_process:
-                remaining_cap = max(ZERO, total_cap - consumed_billed)
-                if remaining_cap > ZERO:
-                    batches.append(ReceivableBatch(
-                        idempotent_key='',
-                        contract_line_id=line_id,
-                        contract_line=line,
-                        billing_rule_ids=(rule_id,),
-                        rule=rule,
-                        rule_type=rule_type,
-                        service_start=None,
-                        service_end=None,
-                        canonical_cycle_start=None,
-                        canonical_cycle_end=None,
-                        billing_period=billing_period or '',
-                        amount=remaining_cap,
-                        receivable_date=None,
-                        due_date=None,
-                        schedule_state='pending_trigger',
-                        can_generate=False,
-                        skip_reason_code='awaiting_trigger',
-                        skip_reason='业务事件尚未发生或确认',
-                    ))
-                continue
-
-            for ev in events_to_process:
-                ev_id = _value(ev, 'pk') or _value(ev, 'event_code') or _identity(ev) or '1'
-                ev_status = _value(ev, 'status', 'confirmed')
-                ev_actual_date = _value(ev, 'actual_trigger_date')
-                ev_expected_date = _value(ev, 'expected_trigger_date')
-
-                amt = _value(ev, 'event_amount')
-                if amt is None:
-                    pct = _value(ev, 'event_percentage')
-                    if pct is not None:
-                        amt = (total_cap * Decimal(str(pct)) / Decimal('100')).quantize(CENT)
-                    else:
-                        amt = total_cap
-                else:
-                    amt = Decimal(str(amt))
-
-                if mode == 'full':
-                    idempotent_key = f"stage-line-{line_id}-rule-{rule_id}-full"
-                else:
-                    idempotent_key = f"stage-line-{line_id}-rule-{rule_id}-event-{ev_id}"
-
-                existing_info = existing_by_key.get(idempotent_key)
-                can_generate = False
-                skip_code = ''
-                skip_reason = ''
-
-                if existing_info:
-                    confirm_status = existing_info['confirm_status']
-                    schedule_state = 'confirmed' if confirm_status == 'confirmed' else 'draft'
-                    can_generate = False
-                    skip_code = 'already_exists'
-                    skip_reason = '已存在，不重复生成'
-                    rec_date = ev_actual_date + timedelta(days=offset_days) if ev_actual_date else None
-                elif ev_status == 'confirmed' and ev_actual_date:
-                    # Check contract line validity
-                    if ev_actual_date < line_start or (line_end and ev_actual_date > line_end):
-                        rec_date = ev_actual_date + timedelta(days=offset_days)
-                        schedule_state = 'firm'
-                        can_generate = False
-                        skip_code = 'trigger_outside_validity'
-                        skip_reason = '触发日期不在合同项有效期内'
-                    else:
-                        rec_date = ev_actual_date + timedelta(days=offset_days)
-                        schedule_state = 'firm'
-                        confirmed_unbilled += amt
-
-                        if rec_date > today:
-                            can_generate = False
-                            skip_code = 'not_due'
-                            skip_reason = f'未到出账日期 ({rec_date})'
-                        elif billing_period:
-                            p_start, p_end = _period_bounds(billing_period)
-                            if not (p_start <= rec_date <= p_end):
-                                can_generate = False
-                                skip_code = 'receivable_outside_period'
-                                skip_reason = '应收形成日期不在当前账期'
-                            else:
-                                can_generate = True
-                                skip_code = ''
-                                skip_reason = '可生成'
-                        else:
-                            can_generate = True
-                            skip_code = ''
-                            skip_reason = '可出账'
-                elif ev_expected_date:
-                    rec_date = ev_expected_date + timedelta(days=offset_days)
-                    schedule_state = 'estimated'
-                    estimated_total += amt
-                    can_generate = False
-                    skip_code = 'awaiting_confirmation'
-                    skip_reason = '事件尚未确认达成，仅为预计排期'
-                else:
-                    rec_date = None
-                    schedule_state = 'pending_trigger'
-                    can_generate = False
-                    skip_code = 'awaiting_trigger'
-                    skip_reason = '业务事件尚未发生或确认'
-
-                due_date = rec_date + timedelta(days=payment_term) if rec_date else None
-                b_period = f"{rec_date.year:04d}-{rec_date.month:02d}" if rec_date else (billing_period or '')
-
-                act_start = rec_date if can_generate else None
-                act_end = rec_date if can_generate else None
-
-                batches.append(ReceivableBatch(
-                    idempotent_key=idempotent_key,
-                    contract_line_id=line_id,
-                    contract_line=line,
-                    billing_rule_ids=(rule_id,),
-                    rule=rule,
-                    rule_type=rule_type,
-                    service_start=act_start,
-                    service_end=act_end,
-                    canonical_cycle_start=rec_date,
-                    canonical_cycle_end=rec_date,
-                    billing_period=b_period,
-                    amount=amt,
-                    receivable_date=rec_date,
-                    due_date=due_date,
-                    schedule_state=schedule_state,
-                    can_generate=can_generate,
-                    skip_reason_code=skip_code,
-                    skip_reason=skip_reason,
-                    trigger_record_id=_identity(ev),
-                    trigger_record=ev,
-                    segments_data=[{
-                        'rule': rule,
-                        'rule_id': rule_id,
-                        'segment_start': rec_date or today,
-                        'segment_end': rec_date or today,
-                        'unit_price': amt,
-                        'quantity': Decimal('1'),
-                        'amount': amt,
-                        'snapshot': {
-                            'rule_type': rule_type,
-                            'trigger_event': target_event,
-                            'trigger_offset_days': offset_days,
-                            'event_id': ev_id,
-                        },
-                    }],
-                ))
-
-            # Residual Unallocated Forecast (Pending Trigger)
-            pending_balance = total_cap - consumed_billed - confirmed_unbilled - estimated_total
-            if pending_balance > ZERO and not billing_period:
-                batches.append(ReceivableBatch(
-                    idempotent_key=f"stage-line-{line_id}-rule-{rule_id}-pending-balance",
-                    contract_line_id=line_id,
-                    contract_line=line,
-                    billing_rule_ids=(rule_id,),
-                    rule=rule,
-                    rule_type=rule_type,
-                    service_start=None,
-                    service_end=None,
-                    canonical_cycle_start=None,
-                    canonical_cycle_end=None,
-                    billing_period='',
-                    amount=pending_balance,
-                    receivable_date=None,
-                    due_date=None,
-                    schedule_state='pending_trigger',
-                    can_generate=False,
-                    skip_reason_code='awaiting_trigger',
-                    skip_reason='待条件触发（尚未登记业务事件）',
-                    trigger_record_id=None,
-                    trigger_record=None,
-                ))
-
     return batches
 
 
@@ -692,8 +499,8 @@ def build_receivable_generation_preview(
     billing_rules: Sequence[Any],
     billing_period: str,
     *,
-    trigger_facts: Sequence[Any] = (),
     existing_idempotent_keys: Sequence[str] = (),
+    existing_lines: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
     """Compatibility interface producing standard preview output for views & tests."""
     period_start, period_end = _period_bounds(billing_period)
@@ -705,8 +512,7 @@ def build_receivable_generation_preview(
     batches = calculate_receivable_batches(
         contract_lines,
         billing_rules,
-        trigger_records=trigger_facts,
-        existing_lines=existing_mock_lines,
+        existing_lines=existing_lines if existing_lines is not None else existing_mock_lines,
         billing_period=billing_period,
     )
 

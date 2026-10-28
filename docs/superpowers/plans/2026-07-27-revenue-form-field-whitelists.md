@@ -89,8 +89,6 @@ _REVENUE_FORM_FIELDS = {
         'quantity', 'unit', 'valid_from', 'valid_to', 'status', 'tags',
     ),
     RevenueBillingRule: (
-        'contract_line', 'contract_version', 'rule_type', 'trigger_event',
-        'trigger_offset_days', 'billing_cycle', 'billing_direction',
         'bill_generation_day', 'proration_rule', 'rounding_precision',
         'is_active', 'status', 'tags',
     ),
@@ -104,22 +102,12 @@ _REVENUE_FORM_FIELDS = {
         'charge_item', 'order_id', 'status', 'tags',
     ),
     RevenueReceivablePlanVersion: (
-        'plan', 'version_no', 'trigger_type', 'trigger_event', 'offset_days',
         'planned_date', 'planned_amount', 'effective_from', 'change_reason',
         'is_current', 'tags',
     ),
-    RevenueTriggerRecord: (
-        'plan', 'billing_rule', 'plan_version', 'trigger_event',
-        'actual_trigger_date', 'status', 'source_system', 'external_id',
-        'notes', 'tags',
-    ),
-    RevenueAdjustmentRecord: (
-        'plan', 'receivable_line', 'adjustment_type', 'adjustment_date',
-        'amount', 'reason', 'source_system', 'external_id', 'status', 'tags',
-    ),
     RevenueReceivableBill: (
         'bill_code', 'customer', 'contract', 'project', 'billing_period',
-        'receivable_date', 'due_date', 'amount', 'adjusted_amount',
+        'receivable_date', 'due_date', 'amount', 'sla_deduction',
         'net_amount', 'invoiced_amount', 'receipted_amount', 'confirm_status',
         'invoice_status', 'receipt_status', 'ageing_status', 'risk_status',
         'tags',
@@ -127,7 +115,7 @@ _REVENUE_FORM_FIELDS = {
     RevenueReceivableLine: (
         'bill', 'contract_line', 'billing_rule', 'receivable_plan',
         'start_date', 'end_date', 'receivable_date', 'due_date', 'amount',
-        'adjusted_amount', 'net_amount', 'risk_status', 'idempotent_key',
+        'sla_deduction', 'net_amount', 'risk_status', 'idempotent_key',
         'tags',
     ),
     RevenueInvoice: (

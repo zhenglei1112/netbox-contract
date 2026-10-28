@@ -59,9 +59,9 @@ def mock_rule(pk=10, line_id=1, rule_type='recurring', **kwargs):
         'status': 'effective',
         'valid_from': None,
         'valid_to': None,
-        'trigger_event': 'acceptance' if rule_type != 'recurring' else '',
-        'trigger_offset_days': 0,
-        'stage_amount_mode': 'full',
+
+
+
         'fixed_amount': None,
         'milestone_percentage': None,
         'total_cap_amount': None,
@@ -238,47 +238,18 @@ def test_t6_explicit_zero_billing_month_offset():
 
 
 # =========================================================================
-# T7: 减免调账与阶段额度守恒
+# T7: SLA扣款与阶段额度守恒
 # =========================================================================
-def test_t7_deduction_adjustment_conserves_stage_cap():
-    line = mock_line()
-    # 里程碑阶段总额 100,000 元
-    rule = mock_rule(rule_type='milestone', total_cap_amount=Decimal('100000.00'), stage_amount_mode='multi_batch')
-
-    # 1. 已经出账 100,000 元，随后减免 10,000 元，净额为 90,000 元
-    # 已出账记录追踪的是已消耗额度（原始金额 100,000）
-    existing_billed = [
-        {'idempotent_key': 'stage-line-1-rule-10-batch-1', 'amount': Decimal('100000.00'), 'status': 'active'},
-    ]
-
-    # 计算未来待触发预测：A_pending = max(0, T - Consumed_Billed - Confirmed_Unbilled - Estimated)
-    # Consumed_Billed = 100,000，T = 100,000 -> 待触发预测余额必须为 0，不能恢复 10,000
-    batches = calculate_receivable_batches([line], [rule], existing_lines=existing_billed)
-    pending_batches = [b for b in batches if b.schedule_state == 'pending_trigger']
-    assert len(pending_batches) == 0
-
-    # 2. 验证部分出账 + 确认未出账 + 预计三项守恒
-    # 已消耗 40,000；确认事件 30,000；预计事件 20,000 -> 待触发余额 = 100,000 - 40,000 - 30,000 - 20,000 = 10,000
-    events = [
-        SimpleNamespace(
-            pk=1, billing_rule_id=10, trigger_event='acceptance', status='confirmed',
-            actual_trigger_date=date(2026, 8, 1), event_amount=Decimal('30000.00'),
-        ),
-        SimpleNamespace(
-            pk=2, billing_rule_id=10, trigger_event='acceptance', status='estimated',
-            expected_trigger_date=date(2026, 9, 1), event_amount=Decimal('20000.00'),
-        ),
-    ]
-    existing_partial = [
-        {'idempotent_key': 'stage-line-1-rule-10-batch-1', 'amount': Decimal('40000.00'), 'status': 'active'},
-    ]
-    batches_partial = calculate_receivable_batches([line], [rule], trigger_records=events, existing_lines=existing_partial)
-    pending_batch = next(b for b in batches_partial if b.schedule_state == 'pending_trigger')
-    assert pending_batch.amount == Decimal('10000.00')
-
-    # 总额度守恒校验：40,000 + 30,000 + 20,000 + 10,000 = 100,000
-    total_tracked = Decimal('40000.00') + sum(b.amount for b in batches_partial)
-    assert total_tracked == Decimal('100000.00')
+def test_t7_deduction_does_not_reopen_a_dated_rule():
+    rule = mock_rule(rule_type='milestone', amount_method='fixed', fixed_amount=Decimal('100'),
+                     receivable_date=date(2026, 8, 1))
+    existing = [dict(contract_line_id=1, billing_rule_id=10, status='active',
+                     amount=Decimal('100'), net_amount=Decimal('90'), idempotent_key='old-key')]
+    batches = calculate_receivable_batches([mock_line()], [rule], existing_lines=existing)
+    assert len(batches) == 1
+    assert batches[0].skip_reason_code == 'already_exists'
+    assert not batches[0].can_generate
+    assert batches[0].amount == Decimal('100')
 
 
 # =========================================================================
@@ -321,4 +292,3 @@ def test_t9_bill_cancellation_and_mapping_allocation_race_protection():
     # 4. 验证作废时同步将所有 active lines 置为 canceled 释放唯一索引
     assert "if self.confirm_status == 'canceled':" in models_source
     assert "self.lines.filter(status='active').update(status='canceled')" in models_source
-

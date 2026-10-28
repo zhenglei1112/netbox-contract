@@ -7,7 +7,10 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 def test_runtime_queries_do_not_reference_removed_plan_models_or_relations():
     import ast
 
-    removed = {'receivable_plan', 'plan_version', 'RevenueReceivablePlan', 'RevenueReceivablePlanVersion'}
+    removed = {
+        'receivable_plan', 'plan_version', 'RevenueReceivablePlan', 'RevenueReceivablePlanVersion',
+        'trigger_record', 'trigger_records', 'RevenueTriggerRecord',
+    }
     for path in [PACKAGE_ROOT / 'views.py', * (PACKAGE_ROOT / 'services').glob('*.py')]:
         tree = ast.parse(path.read_text(encoding='utf-8-sig'))
         for node in ast.walk(tree):
@@ -38,8 +41,8 @@ def test_revenue_navigation_hides_plan_and_version_entries():
 
     assert "('revenuereceivableplan'," not in navigation
     assert "('revenuereceivableplanversion'," not in navigation
-    assert "('revenuetriggerrecord'," in navigation
-    assert "('revenueadjustmentrecord'," in navigation
+    assert "('revenuetriggerrecord'," not in navigation
+    assert "('revenueadjustmentrecord'," not in navigation
 
 
 def test_revenue_contract_context_uses_timeline_view_profile():
@@ -109,9 +112,7 @@ def test_revenue_forms_localize_remaining_english_labels():
     form_source = (PACKAGE_ROOT / 'forms.py').read_text(encoding='utf-8-sig')
 
     for field_name, label in {
-        'trigger_offset_days': '触发后天数',
         'billing_rule': '计费规则',
-        'receivable_plan': '应收计划',
         'receivable_date': '应收日期',
         'due_date': '到期日期',
         'receipt': '回款',

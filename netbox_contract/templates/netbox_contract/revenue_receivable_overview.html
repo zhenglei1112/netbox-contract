@@ -86,13 +86,13 @@
       <div class="card-body">
         <div class="rev-portfolio-kpis">
           {% if not revenue_fiscal.all_periods %}<div class="rev-portfolio-kpi"><div class="label">年初未收余额</div><div class="value">{{ revenue_fiscal.totals.opening|floatformat:2|intcomma }}</div></div>{% endif %}
-          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}新增应收（调整前）</div><div class="value">{{ revenue_fiscal.totals.additions|floatformat:2|intcomma }}</div></div>
-          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}应收调整</div><div class="value">{{ revenue_fiscal.totals.adjustments|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}新增应收（扣款前）</div><div class="value">{{ revenue_fiscal.totals.additions|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}SLA扣款</div><div class="value">{{ revenue_fiscal.totals.sla_deduction|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">{% if revenue_fiscal.all_periods %}累计{% else %}本年{% endif %}回款</div><div class="value">{{ revenue_fiscal.totals.receipts|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">截至期末未收余额</div><div class="value">{{ revenue_fiscal.totals.closing|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">其中：逾期未收</div><div class="value text-danger">{{ revenue_fiscal.totals.overdue|floatformat:2|intcomma }}</div></div>
         </div>
-        <p class="rev-portfolio-subtle mt-3 mb-0">年初未收 + 本年新增 + 本年调整 − 本年回款 = 期末未收。新增按应收日期、回款按到账日期统计，仅含有效应收分配（含收回往年欠款）。已收清仍计入年度新增与回款。历史年份按当前有效记录重算；未登记调整日期的历史修正计入原应收。</p>
+        <p class="rev-portfolio-subtle mt-3 mb-0">年初未收 + 本年新增 − 本年SLA扣款 − 本年回款 = 期末未收。新增按应收日期、回款按到账日期统计，仅含有效应收分配（含收回往年欠款）。已收清仍计入年度新增与回款。历史年份按当前有效记录重算。</p>
       </div>
     </div>
 
@@ -107,7 +107,7 @@
           <div class="rev-portfolio-kpi"><div class="label">逾期未收</div><div class="value text-danger">{{ portfolio.totals.overdue_receivable|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">逾期未出账计划</div><div class="value text-danger">{{ portfolio.totals.overdue_planned|floatformat:2|intcomma }}</div></div>
           <div class="rev-portfolio-kpi"><div class="label">未来已排期计划</div><div class="value">{{ portfolio.totals.future_planned|floatformat:2|intcomma }}</div></div>
-          <div class="rev-portfolio-kpi"><div class="label">待触发金额</div><div class="value text-secondary">{{ portfolio.totals.pending_trigger|floatformat:2|intcomma }}</div></div>
+          <div class="rev-portfolio-kpi"><div class="label">待补日期金额</div><div class="value text-secondary">{{ portfolio.totals.pending_date|floatformat:2|intcomma }}</div></div>
         </div>
       </div>
     </div>
@@ -165,7 +165,7 @@
                   {% endif %}
                   {% if detail.expected_pay_date %}<div class="rev-portfolio-subtle">预计: {{ detail.expected_pay_date|date:"m-d" }}</div>{% endif %}
                 </td>
-                <td>{% if detail.due_date %}{{ detail.due_date|date:"Y-m-d" }}{% else %}待触发{% endif %}<div class="rev-portfolio-subtle">{{ detail.schedule_status }}</div></td>
+                <td>{% if detail.due_date %}{{ detail.due_date|date:"Y-m-d" }}{% else %}待补日期{% endif %}<div class="rev-portfolio-subtle">{{ detail.schedule_status }}</div></td>
                 <td>{{ detail.status_label }}</td>
                 <td class="text-end fw-semibold">{{ detail.amount|floatformat:2|intcomma }}</td>
               </tr>

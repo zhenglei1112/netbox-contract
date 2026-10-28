@@ -2,6 +2,9 @@ from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal
 
+from .revenue_pricing import line_amount
+from .revenue_generation import calculate_receivable_batches
+
 
 ZERO = Decimal('0')
 
@@ -31,6 +34,21 @@ def _is_planned_billing_month(rule, contract_line, year, month):
         'year': 12,
     }.get(rule.billing_cycle, 1)
     return months_since_start % interval == 0
+
+
+def _anniversary_plan(contract_line, rules, year):
+    if not any(getattr(rule, 'billing_cycle_mode', 'calendar') == 'anniversary' for rule in rules):
+        return None
+    batches = calculate_receivable_batches(
+        [contract_line], rules, today=date(year, 12, 31),
+        receivable_start=date(year, 1, 1), receivable_end=date(year, 12, 31),
+    )
+    amounts = {}
+    for batch in batches:
+        if batch.rule_type == 'recurring':
+            month = batch.receivable_date.month
+            amounts[month] = amounts.get(month, ZERO) + batch.amount
+    return amounts
 
 
 def _cell_status(events, *, period_end, today):
@@ -93,6 +111,7 @@ def build_periodic_matrix(contract_lines, billing_rules, event_rows, *, year, to
     matrix_rows = []
     for contract_line in recurring_lines:
         recurring_rules = recurring_rules_by_line[contract_line.pk]
+        anniversary_plan = _anniversary_plan(contract_line, recurring_rules, year)
         cells = []
         for month in months:
             period_start, period_end = _period_bounds(year, month['month'])
@@ -104,7 +123,10 @@ def build_periodic_matrix(contract_lines, billing_rules, event_rows, *, year, to
             is_planned_billing_month = any(
                 _is_planned_billing_month(rule, contract_line, year, month['month']) for rule in recurring_rules
             )
-            planned_amount = contract_line.unit_price * contract_line.quantity
+            planned_amount = line_amount(contract_line)
+            if anniversary_plan is not None:
+                applicable = is_planned_billing_month = month['month'] in anniversary_plan
+                planned_amount = anniversary_plan.get(month['month'], ZERO)
 
             if not events and (not applicable or not is_planned_billing_month):
                 cells.append(
@@ -158,7 +180,7 @@ def build_periodic_matrix(contract_lines, billing_rules, event_rows, *, year, to
                 'order_id': (
                     contract_line.revenue_order.order_code
                     if contract_line.revenue_order_id
-                    else contract_line.order_id
+                    else ''
                 ),
                 'cells': cells,
             }
@@ -221,8 +243,9 @@ def build_mixed_lanes(contract, contract_lines, billing_rules, event_rows, *, ye
 
         recurring_rules = [rule for rule in rules if rule.rule_type == 'recurring']
         stage_rules = [rule for rule in rules if rule.rule_type in ('milestone', 'one_time')]
+        anniversary_plan = _anniversary_plan(contract_line, recurring_rules, year)
         generated_rule_ids = event_rule_ids_by_line.get(contract_line.pk, set())
-        pending_trigger_rules = [rule for rule in stage_rules if rule.pk not in generated_rule_ids]
+        pending_date_rules = [rule for rule in stage_rules if rule.pk not in generated_rule_ids]
         cells = []
         for month in months:
             period_start, period_end = _period_bounds(year, month['month'])
@@ -235,6 +258,8 @@ def build_mixed_lanes(contract, contract_lines, billing_rules, event_rows, *, ye
                 _is_planned_billing_month(rule, contract_line, year, month['month'])
                 for rule in recurring_rules
             )
+            if anniversary_plan is not None:
+                recurring_planned = month['month'] in anniversary_plan
             if period_events:
                 status, status_label, risk_level = _cell_status(
                     period_events,
@@ -254,10 +279,11 @@ def build_mixed_lanes(contract, contract_lines, billing_rules, event_rows, *, ye
                     'receivable_total': _sum(event['net_amount'] for event in period_events),
                     'invoiced_total': _sum(event['mapped_amount'] for event in period_events),
                     'receipt_total': _sum(event['receipted_amount'] for event in period_events),
-                    'adjustment_total': _sum(event['line'].adjusted_amount for event in period_events),
+                    'sla_deduction_total': _sum(event['line'].sla_deduction for event in period_events),
                     'overdue_total': _sum(event['overdue_amount'] for event in period_events),
                     'planned_amount': (
-                        contract_line.unit_price * contract_line.quantity
+                        (anniversary_plan.get(month['month'], ZERO) if anniversary_plan is not None
+                         else line_amount(contract_line))
                         if recurring_planned and not period_events
                         else ZERO
                     ),
@@ -276,18 +302,18 @@ def build_mixed_lanes(contract, contract_lines, billing_rules, event_rows, *, ye
                 'order_id': (
                     contract_line.revenue_order.order_code
                     if contract_line.revenue_order_id
-                    else contract_line.order_id
+                    else ''
                 ),
                 'rule_types': rule_types,
                 'rule_type_labels': type_labels,
                 'lane_type': 'mixed' if len(rule_types) > 1 else (rule_types[0] if rule_types else 'unconfigured'),
-                'baseline_amount': contract_line.unit_price * contract_line.quantity,
-                'pending_trigger_rules': pending_trigger_rules,
-                'pending_trigger_count': len(pending_trigger_rules),
+                'baseline_amount': line_amount(contract_line),
+                'pending_date_rules': pending_date_rules,
+                'pending_date_count': len(pending_date_rules),
                 'receivable_total': _sum(event['net_amount'] for event in events),
                 'invoiced_total': _sum(event['mapped_amount'] for event in events),
                 'receipt_total': _sum(event['receipted_amount'] for event in events),
-                'adjustment_total': _sum(event['line'].adjusted_amount for event in events),
+                'sla_deduction_total': _sum(event['line'].sla_deduction for event in events),
                 'cells': cells,
             }
         )
@@ -302,8 +328,8 @@ def build_mixed_lanes(contract, contract_lines, billing_rules, event_rows, *, ye
             'receivable_total': _sum(lane['receivable_total'] for lane in lanes),
             'invoiced_total': _sum(lane['invoiced_total'] for lane in lanes),
             'receipt_total': _sum(lane['receipt_total'] for lane in lanes),
-            'adjustment_total': _sum(lane['adjustment_total'] for lane in lanes),
-            'pending_trigger_count': sum(lane['pending_trigger_count'] for lane in lanes),
+            'sla_deduction_total': _sum(lane['sla_deduction_total'] for lane in lanes),
+            'pending_date_count': sum(lane['pending_date_count'] for lane in lanes),
             'risk_cells': sum(1 for cell in all_cells if cell['risk_level'] in ('warning', 'danger')),
         },
     }
@@ -333,7 +359,7 @@ def build_order_lanes(
     today=None,
     url_for=None,
 ):
-    """Build order lanes from order facts, with legacy order_id fallback."""
+    """Build order lanes from structured orders."""
     today = today or date.today()
     url_for = url_for or (lambda _obj: '')
     supported_contract_types = {'framework', 'order', 'hybrid'}
@@ -348,13 +374,11 @@ def build_order_lanes(
             'order_id': order.order_code,
             'label': str(order),
             'is_unfiled': False,
-            'is_legacy': order.source_system == 'LEGACY_LEDGER',
             'lines': [],
         }
 
     for contract_line in contract_lines:
         order = getattr(contract_line, 'revenue_order', None)
-        legacy_order_id = (contract_line.order_id or '').strip()
         if order:
             key = f'entity:{order.pk}'
             group = grouped_lines.setdefault(
@@ -366,22 +390,6 @@ def build_order_lanes(
                     'order_id': order.order_code,
                     'label': str(order),
                     'is_unfiled': False,
-                    'is_legacy': order.source_system == 'LEGACY_LEDGER',
-                    'lines': [],
-                },
-            )
-        elif legacy_order_id:
-            key = f'legacy:{contract_line.project_id}:{legacy_order_id}'
-            group = grouped_lines.setdefault(
-                key,
-                {
-                    'order_key': key,
-                    'order': None,
-                    'order_url': '',
-                    'order_id': legacy_order_id,
-                    'label': legacy_order_id,
-                    'is_unfiled': False,
-                    'is_legacy': True,
                     'lines': [],
                 },
             )
@@ -394,7 +402,6 @@ def build_order_lanes(
                 'order_id': '',
                 'label': f'未建档订单 · {contract_line.charge_item}',
                 'is_unfiled': True,
-                'is_legacy': False,
                 'lines': [],
             }
             grouped_lines[key] = group
@@ -427,7 +434,7 @@ def build_order_lanes(
         invoiced_total = _sum(event['mapped_amount'] for event in events)
         receipt_total = _sum(event['receipted_amount'] for event in events)
         overdue_total = _sum(event['overdue_amount'] for event in events)
-        baseline_amount = _sum(line.unit_price * line.quantity for line in lines)
+        baseline_amount = _sum(line_amount(line) for line in lines)
         order = group['order']
         order_amount = order.amount if order else baseline_amount
         inferred_start_date = min((line.valid_from for line in lines), default=None)
@@ -507,7 +514,7 @@ def build_order_lanes(
             }
         )
 
-    lanes.sort(key=lambda lane: (lane['is_unfiled'], lane['is_legacy'], lane['label']))
+    lanes.sort(key=lambda lane: (lane['is_unfiled'], lane['label']))
     ordered_amount = _sum(
         lane['order_amount'] for lane in lanes if not lane['is_unfiled']
     )
@@ -520,7 +527,6 @@ def build_order_lanes(
         'lanes': lanes,
         'should_display': contract.contract_type in supported_contract_types and bool(lanes),
         'order_count': sum(1 for lane in lanes if lane['order']),
-        'legacy_count': sum(1 for lane in lanes if lane['is_legacy']),
         'unfiled_count': sum(1 for lane in lanes if lane['is_unfiled']),
         'framework_limit': framework_limit,
         'ordered_amount': ordered_amount,

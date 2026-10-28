@@ -28,9 +28,17 @@ def get_dependencies(migration_name):
 
 
 class RevenueMigrationDependencyTest(unittest.TestCase):
-    def test_0058_migrates_existing_data_without_assuming_primary_key_one(self):
+    def test_0060_updates_empty_project_schema(self):
+        script = MIGRATIONS_DIR.parents[1] / 'testing' / 'check_project_status_migration.py'
+        for scenario in ('empty',):
+            with self.subTest(scenario=scenario):
+                result = subprocess.run([sys.executable, str(script), scenario],
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_0058_updates_empty_schema(self):
         script = MIGRATIONS_DIR.parents[1] / 'testing' / 'check_revenue_migration_0058.py'
-        for scenario in ('populated', 'empty', 'ambiguous'):
+        for scenario in ('empty',):
             with self.subTest(scenario=scenario):
                 result = subprocess.run([sys.executable, str(script), scenario],
                                         capture_output=True, text=True, timeout=60)
@@ -38,6 +46,12 @@ class RevenueMigrationDependencyTest(unittest.TestCase):
 
     def test_revenue_migrations_do_not_require_newer_netbox_extras_migrations(self):
         expected_dependencies = {
+            "0063_revenue_billing_rule_receivable_date.py": [
+                ("netbox_contract", "0062_engineering_pricing"),
+            ],
+            "0061_revenue_billing_cycle_mode.py": [
+                ("netbox_contract", "0060_simplify_revenue_project_status"),
+            ],
             "0048_revenuebillingrule_revenuecontract_and_more.py": [
                 ("netbox_contract", "0047_alter_contract_external_party_object_type"),
             ],
@@ -46,6 +60,12 @@ class RevenueMigrationDependencyTest(unittest.TestCase):
             ],
             "0058_remove_revenue_receivable_plan_and_upgrade_billing_rules.py": [
                 ("netbox_contract", "0057_revenuereceivablebill_coordination_status"),
+            ],
+            "0059_project_totals_are_calculated.py": [
+                ("netbox_contract", "0058_remove_revenue_receivable_plan_and_upgrade_billing_rules"),
+            ],
+            "0060_simplify_revenue_project_status.py": [
+                ("netbox_contract", "0059_project_totals_are_calculated"),
             ],
         }
 
@@ -56,3 +76,12 @@ class RevenueMigrationDependencyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_revenue_migrations_are_schema_only():
+    for path in MIGRATIONS_DIR.glob('*.py'):
+        if not path.name[:4].isdigit() or int(path.name[:4]) < 48:
+            continue
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        assert not any(isinstance(node, ast.Attribute) and node.attr in ('RunPython', 'RunSQL')
+                       for node in ast.walk(tree)), path.name

@@ -17,7 +17,7 @@ TIMELINE_FILTERS = (
     ('overdue', '已逾期'),
     ('next_30_days', '未来30天'),
     ('next_90_days', '未来90天'),
-    ('pending_trigger', '待触发'),
+    ('pending_date', '待补日期'),
 )
 
 
@@ -95,7 +95,7 @@ def _cell_totals(cells):
         'receivable_total': _sum(cells, 'receivable_total'),
         'invoiced_total': _sum(cells, 'invoiced_total'),
         'receipt_total': _sum(cells, 'receipt_total'),
-        'adjustment_total': _sum(cells, 'adjustment_total'),
+        'sla_deduction_total': _sum(cells, 'sla_deduction_total'),
         'overdue_total': _sum(cells, 'overdue_total'),
         'planned_amount': _sum(cells, 'planned_amount'),
         'risk_cells': sum(1 for cell in cells if _is_risk(cell)),
@@ -145,7 +145,7 @@ def filter_stage_timeline(timeline, *, mode='all'):
         raise ValueError("mode must be 'all', 'pending' or 'risk'")
     source_nodes = list(timeline.get('nodes', ()))
     if mode == 'pending':
-        nodes = [node for node in source_nodes if node.get('date_certainty') == 'pending_trigger']
+        nodes = [node for node in source_nodes if node.get('date_certainty') == 'pending_date']
     elif mode == 'risk':
         nodes = [node for node in source_nodes if _is_risk(node) or (node.get('delay_days', 0) or 0) > 0]
     else:
@@ -162,12 +162,12 @@ def filter_stage_timeline(timeline, *, mode='all'):
             'unreceived_total': _sum(nodes, 'unreceived_total'),
             'risk_nodes': sum(1 for node in nodes if _is_risk(node)),
             'completed_nodes': sum(1 for node in nodes if node.get('status') == 'completed'),
-            'pending_trigger_nodes': sum(1 for node in nodes if node.get('date_certainty') == 'pending_trigger'),
+            'pending_date_nodes': sum(1 for node in nodes if node.get('date_certainty') == 'pending_date'),
         },
         'filter_options': {
             'modes': [
                 _option('all', '全部'),
-                _option('pending', '待触发'),
+                _option('pending', '待补日期'),
                 _option('risk', '风险'),
             ],
         },
@@ -242,7 +242,6 @@ def filter_order_lanes(order_view, *, project=None, order_status=None):
         'ordered_baseline_amount': ordered_amount,
         'remaining_limit': framework_limit - ordered_amount if framework_limit is not None else None,
         'order_count': sum(1 for lane in lanes if lane.get('order')),
-        'legacy_count': sum(1 for lane in lanes if lane.get('is_legacy')),
         'unfiled_count': sum(1 for lane in lanes if lane.get('is_unfiled')),
         'filter_options': {
             'projects': _lane_project_options(source_lanes),
@@ -292,8 +291,8 @@ def _aggregate_mixed_group(group_key, lanes, months):
         'receivable_total': _sum(lanes, 'receivable_total'),
         'invoiced_total': _sum(lanes, 'invoiced_total'),
         'receipt_total': _sum(lanes, 'receipt_total'),
-        'adjustment_total': _sum(lanes, 'adjustment_total'),
-        'pending_trigger_count': sum(lane.get('pending_trigger_count', 0) or 0 for lane in lanes),
+        'sla_deduction_total': _sum(lanes, 'sla_deduction_total'),
+        'pending_date_count': sum(lane.get('pending_date_count', 0) or 0 for lane in lanes),
     }
 
 
@@ -353,8 +352,8 @@ def filter_mixed_lanes(mixed_view, *, view_by='charge_item', selected=None):
                     'receivable_total': cell['receivable_total'],
                     'invoiced_total': cell['invoiced_total'],
                     'receipt_total': cell['receipt_total'],
-                    'adjustment_total': cell['adjustment_total'],
-                    'pending_trigger_count': 0,
+                    'sla_deduction_total': cell['sla_deduction_total'],
+                    'pending_date_count': 0,
                 }
             )
         visible_months = [{'month': None, 'label': '应收汇总', 'billing_period': 'summary'}]
@@ -369,8 +368,8 @@ def filter_mixed_lanes(mixed_view, *, view_by='charge_item', selected=None):
             'receivable_total': _sum(lanes, 'receivable_total'),
             'invoiced_total': _sum(lanes, 'invoiced_total'),
             'receipt_total': _sum(lanes, 'receipt_total'),
-            'adjustment_total': _sum(lanes, 'adjustment_total'),
-            'pending_trigger_count': sum(lane.get('pending_trigger_count', 0) or 0 for lane in lanes),
+            'sla_deduction_total': _sum(lanes, 'sla_deduction_total'),
+            'pending_date_count': sum(lane.get('pending_date_count', 0) or 0 for lane in lanes),
             'risk_cells': sum(1 for cell in cells if _is_risk(cell)),
         },
         'filter_options': {

@@ -16,8 +16,6 @@ Django 自动生成的英文名称。NetBox 注入的 `changelog_message` 字段
 
 | 模型 | 字段 | 当前标签 | 中文标签 |
 | --- | --- | --- | --- |
-| RevenueBillingRule | `trigger_offset_days` | Trigger offset days | 触发后天数 |
-| RevenueTriggerRecord | `billing_rule` | Billing rule | 计费规则 |
 | RevenueReceivableLine | `receivable_plan` | Receivable plan | 应收计划 |
 | RevenueReceivableLine | `receivable_date` | Receivable date | 应收日期 |
 | RevenueReceivableLine | `due_date` | Due date | 到期日期 |

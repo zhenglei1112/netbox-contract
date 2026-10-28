@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 from netbox_contract.services.revenue_generation import (
     ReceivableBatch,
-    TriggerFact,
     calculate_receivable_batches,
 )
 
@@ -40,7 +39,6 @@ def test_defect_1_models_fields_present():
                                 segment_fields.add(target.id)
 
     required_rule_fields = {
-        'stage_amount_mode',
         'fixed_amount',
         'milestone_percentage',
         'total_cap_amount',
@@ -107,7 +105,7 @@ def test_defect_2_receivable_batch_properties():
     assert batch_future.is_future is True
     assert batch_future.is_billable is False
 
-    batch_untriggered = ReceivableBatch(
+    batch_pending_date = ReceivableBatch(
         idempotent_key='',
         contract_line_id=1,
         contract_line=None,
@@ -122,26 +120,24 @@ def test_defect_2_receivable_batch_properties():
         amount=Decimal('500.00'),
         receivable_date=None,
         due_date=None,
-        schedule_state='pending_trigger',
+        schedule_state='pending_date',
         can_generate=False,
         skip_reason_code='awaiting_trigger',
         skip_reason='',
     )
-    assert batch_untriggered.is_future is True
-    assert batch_untriggered.is_billable is False
-    assert batch_untriggered.status == 'untriggered'
+    assert batch_pending_date.is_future is True
+    assert batch_pending_date.is_billable is False
+    assert batch_pending_date.status == 'pending_date'
 
 
 def test_defect_3_preview_receivables_clean_query():
-    """Verify views.py preview does not query deleted plan fields and passes all TriggerFact fields."""
+    """Verify preview passes complete receivable objects without deleted plan fields."""
     views_file = PACKAGE_ROOT / 'views.py'
     content = views_file.read_text(encoding='utf-8')
 
     assert 'plan__contract=contract' not in content
     assert 'plan__billing_rule' not in content
-    assert "'event_code': record.event_code" in content
-    assert "'expected_trigger_date': record.expected_trigger_date" in content
-    assert "'event_amount': record.event_amount" in content
+    assert 'existing_lines=existing_lines' in content
 
 
 def test_defect_4_quarterly_rule_not_billed_monthly():
@@ -198,67 +194,17 @@ def test_defect_4_quarterly_rule_not_billed_monthly():
     assert b2.billing_period == '2026-06'
 
 
-def test_defect_5_same_day_distinct_milestone_events():
-    """Two distinct acceptance events on the same day should both produce separate batches."""
-    line = SimpleNamespace(
-        pk=1,
-        id=1,
-        valid_from=date(2026, 1, 1),
-        valid_to=date(2026, 12, 31),
-    )
-    rule = SimpleNamespace(
-        pk=10,
-        id=10,
-        contract_line_id=1,
-        rule_type='milestone',
-        stage_amount_mode='per_event',
-        trigger_event='acceptance',
-        trigger_offset_days=0,
-        total_cap_amount=Decimal('100.00'),
-        is_active=True,
-        status='effective',
-    )
-
-    # Two separate events on the same day (2026-06-15)
-    ev1 = TriggerFact(
-        pk=101,
-        billing_rule_id=10,
-        trigger_event='acceptance',
-        actual_trigger_date=date(2026, 6, 15),
-        status='confirmed',
-        event_code='YS-01',
-        event_amount=Decimal('30.00'),
-    )
-    ev2 = TriggerFact(
-        pk=102,
-        billing_rule_id=10,
-        trigger_event='acceptance',
-        actual_trigger_date=date(2026, 6, 15),
-        status='confirmed',
-        event_code='YS-02',
-        event_amount=Decimal('30.00'),
-    )
-
-    batches = calculate_receivable_batches(
-        [line],
-        [rule],
-        trigger_records=[ev1, ev2],
-        today=date(2026, 6, 20),
-    )
-
-    # Should have: 2 firm batches for the two events + 1 pending_trigger batch for remaining cap (40.00)
-    firm_batches = [b for b in batches if b.schedule_state == 'firm']
-    pending_batches = [b for b in batches if b.schedule_state == 'pending_trigger']
-
-    assert len(firm_batches) == 2, f"Expected 2 firm batches, got {len(firm_batches)}"
-    assert firm_batches[0].amount == Decimal('30.00')
-    assert firm_batches[1].amount == Decimal('30.00')
-    assert firm_batches[0].idempotent_key != firm_batches[1].idempotent_key
-    assert 'event-101' in firm_batches[0].idempotent_key or 'YS-01' in firm_batches[0].idempotent_key
-    assert 'event-102' in firm_batches[1].idempotent_key or 'YS-02' in firm_batches[1].idempotent_key
-
-    assert len(pending_batches) == 1
-    assert pending_batches[0].amount == Decimal('40.00')
+def test_defect_5_same_day_distinct_stage_rules():
+    """Separate installments on the same date need separate rules, with stable identities."""
+    line = SimpleNamespace(pk=1, valid_from=date(2026, 1, 1), valid_to=date(2026, 12, 31),
+                           unit_price=Decimal('100'), quantity=Decimal('1'))
+    rules = [SimpleNamespace(pk=pk, contract_line_id=1, rule_type='milestone', amount_method='fixed',
+                             fixed_amount=Decimal('30'), receivable_date=date(2026, 6, 15),
+                             is_active=True, status='effective') for pk in (10, 11)]
+    batches = calculate_receivable_batches([line], rules, today=date(2026, 6, 20))
+    assert len(batches) == 2
+    assert all(b.can_generate and b.amount == Decimal('30') for b in batches)
+    assert batches[0].idempotent_key != batches[1].idempotent_key
 
 
 def test_defect_6_concurrency_lock_protocol():
@@ -266,9 +212,10 @@ def test_defect_6_concurrency_lock_protocol():
     models_file = PACKAGE_ROOT / 'models.py'
     content = models_file.read_text(encoding='utf-8')
 
-    # Trigger record save has select_for_update on contract and rule
+    # Financial writes serialize on the contract.
     assert "RevenueContract.objects.select_for_update()" in content
-    assert "RevenueBillingRule.objects.select_for_update()" in content
+    state = (PACKAGE_ROOT / 'services' / 'revenue_pricing_state.py').read_text(encoding='utf-8')
+    assert 'RevenueContract.objects.select_for_update()' in state
     # Receivable bill cancellation locks contract and bill lines
     assert "RevenueReceivableLine.objects.select_for_update().filter(bill=locked_bill)" in content
     # Invoice mapping and receipt allocation lock receivable line

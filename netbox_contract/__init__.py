@@ -20,5 +20,11 @@ class ContractsConfig(PluginConfig):
         'mandatory_dimensions': [],
     }
 
+    def ready(self):
+        super().ready()
+        from django.db.models.signals import pre_delete
+        from .services.revenue_pricing_state import protect_deletion
+        pre_delete.connect(protect_deletion, dispatch_uid='netbox_contract.pricing_delete_guard')
+
 
 config = ContractsConfig

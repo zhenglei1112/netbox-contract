@@ -63,18 +63,31 @@ class ContractTypeViewSet(NetBoxModelViewSet):
 _REVENUE_VIEWSET_MODELS = [
     models.RevenueCustomer, models.RevenueProject, models.RevenueContract, models.RevenueContractProject,
     models.RevenueOrder, models.RevenueContractVersion, models.RevenueContractLine, models.RevenueBillingRule,
-    models.RevenueBillingSegment, models.RevenueTriggerRecord, models.RevenueAdjustmentRecord,
+    models.RevenueBillingSegment,
     models.RevenueReceivableBill, models.RevenueReceivableLine, models.RevenueInvoice,
     models.RevenueInvoiceLine, models.RevenueInvoiceMapping, models.RevenueReceipt,
     models.RevenueReceiptAllocation, models.RevenueSyncLog,
 ]
 
+class RevenueEngineeringViewSetMixin:
+    def handle_exception(self, exc):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from rest_framework.exceptions import ValidationError
+        if isinstance(exc, DjangoValidationError):
+            exc = ValidationError(getattr(exc, 'message_dict', exc.messages))
+        return super().handle_exception(exc)
+
+
 for _revenue_model in _REVENUE_VIEWSET_MODELS:
+    _queryset = _revenue_model.objects.prefetch_related('tags')
+    if _revenue_model is models.RevenueProject:
+        from ..services.revenue_project_totals import annotate_project_totals
+        _queryset = annotate_project_totals(_queryset)
     globals()[f'{_revenue_model.__name__}ViewSet'] = type(
         f'{_revenue_model.__name__}ViewSet',
-        (NetBoxModelViewSet,),
+        (RevenueEngineeringViewSetMixin, NetBoxModelViewSet),
         {
-            'queryset': _revenue_model.objects.prefetch_related('tags'),
+            'queryset': _queryset,
             'serializer_class': getattr(__import__('netbox_contract.api.serializers', fromlist=[f'{_revenue_model.__name__}Serializer']), f'{_revenue_model.__name__}Serializer'),
             'filterset_class': getattr(filtersets, f'{_revenue_model.__name__}FilterSet'),
         },

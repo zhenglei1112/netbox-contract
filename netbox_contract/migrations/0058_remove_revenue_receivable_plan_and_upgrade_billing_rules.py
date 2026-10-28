@@ -2,36 +2,6 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
-def backfill_legacy_targets(apps, schema_editor):
-    """Resolve real targets before dropping legacy links or adding constraints."""
-    alias = schema_editor.connection.alias
-    Trigger = apps.get_model('netbox_contract', 'RevenueTriggerRecord')
-    Adjustment = apps.get_model('netbox_contract', 'RevenueAdjustmentRecord')
-    Line = apps.get_model('netbox_contract', 'RevenueReceivableLine')
-    Rule = apps.get_model('netbox_contract', 'RevenueBillingRule')
-    rule_lines = dict(Rule.objects.using(alias).values_list('pk', 'contract_line_id'))
-    for record in Trigger.objects.using(alias).select_related('plan').order_by('pk').iterator():
-        rule_id = record.billing_rule_id or (record.plan.billing_rule_id if record.plan_id else None)
-        line_id = rule_lines.get(rule_id)
-        if not line_id:
-            raise RuntimeError(f'0058: trigger {record.pk} has no resolvable billing rule/contract line; repair its legacy association first.')
-        if record.plan_id and (record.plan.billing_rule_id != rule_id or record.plan.contract_line_id != line_id):
-            raise RuntimeError(f'0058: trigger {record.pk} has conflicting plan and billing rule associations.')
-        Trigger.objects.using(alias).filter(pk=record.pk).update(
-            billing_rule_id=rule_id, contract_line_id=line_id,
-            event_code=f'legacy-trigger-{record.pk}',
-        )
-    for record in Adjustment.objects.using(alias).filter(receivable_line__isnull=True).order_by('pk').iterator():
-        candidates = list(Line.objects.using(alias).filter(receivable_plan_id=record.plan_id).values_list('pk', flat=True)[:2]) if record.plan_id else []
-        if len(candidates) != 1:
-            raise RuntimeError(f'0058: adjustment {record.pk} cannot be uniquely linked to a receivable line (plan {record.plan_id}); resolve the association before retrying. No records were deleted.')
-        Adjustment.objects.using(alias).filter(pk=record.pk).update(receivable_line_id=candidates[0])
-    # PostgreSQL must finish deferred FK checks before subsequent ALTER TABLEs.
-    if schema_editor.connection.vendor == 'postgresql':
-        with schema_editor.connection.cursor() as cursor:
-            cursor.execute('SET CONSTRAINTS ALL IMMEDIATE')
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -191,7 +161,6 @@ class Migration(migrations.Migration):
             name='status',
             field=models.CharField(default='pending', max_length=50),
         ),
-        migrations.RunPython(backfill_legacy_targets),
         migrations.AlterField(
             model_name='revenuetriggerrecord',
             name='contract_line',

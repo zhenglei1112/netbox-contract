@@ -429,7 +429,6 @@ class AccountingDimensionSerializer(NetBoxModelSerializer):
 from ..models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
     RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
-    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -439,23 +438,71 @@ from ..models import (
 _REVENUE_SERIALIZER_MODELS = [
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
     RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
-    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
 ]
+
+class RevenueEngineeringValidationMixin:
+    """Validate the merged instance for PATCH and expose domain errors as HTTP 400."""
+
+    def validate(self, data):
+        from copy import copy
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from ..services.revenue_pricing_state import GUARDED_MODELS
+        model = self.Meta.model
+        if model.__name__ in GUARDED_MODELS:
+            candidate = copy(self.instance) if self.instance else model()
+            if self.instance:
+                candidate._state = copy(self.instance._state)
+                candidate._state.fields_cache = self.instance._state.fields_cache.copy()
+            concrete = {f.name for f in model._meta.concrete_fields} | {f.attname for f in model._meta.concrete_fields}
+            for name, value in data.items():
+                if name in concrete:
+                    setattr(candidate, name, value)
+            try:
+                candidate.clean()
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
+        return super().validate(data)
+
+    def create(self, validated_data):
+        return self._domain_save(super().create, validated_data)
+
+    def update(self, instance, validated_data):
+        return self._domain_save(super().update, instance, validated_data)
+
+    @staticmethod
+    def _domain_save(method, *args):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            return method(*args)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(getattr(exc, 'message_dict', exc.messages)) from exc
+
 
 for _revenue_model in _REVENUE_SERIALIZER_MODELS:
     _meta = type('Meta', (), {
         'model': _revenue_model,
         'fields': '__all__',
         'brief_fields': ('id', 'display'),
+        'read_only_fields': ('calculation_snapshot',) + (
+            ('total_cap_amount',) if _revenue_model is RevenueBillingRule else ()),
     })
     globals()[f'{_revenue_model.__name__}Serializer'] = type(
         f'{_revenue_model.__name__}Serializer',
-        (NetBoxModelSerializer,),
+        (RevenueEngineeringValidationMixin, NetBoxModelSerializer),
         {'Meta': _meta},
     )
+_RevenueProjectSerializerBase = globals()['RevenueProjectSerializer']
+
+
+class RevenueProjectSerializer(_RevenueProjectSerializerBase):
+    accumulated_receivable = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    accumulated_invoice = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    accumulated_receipt = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+
+
 _RevenueOrderSerializerBase = globals()['RevenueOrderSerializer']
 
 
@@ -482,6 +529,8 @@ _RevenueContractLineSerializerBase = globals()['RevenueContractLineSerializer']
 
 
 class RevenueContractLineSerializer(_RevenueContractLineSerializerBase):
+    calculated_amount = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+
     def validate(self, data):
         contract = data.get('contract', getattr(self.instance, 'contract', None))
         project = data.get('project', getattr(self.instance, 'project', None))

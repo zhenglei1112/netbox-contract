@@ -51,8 +51,8 @@ def build_revenue_event_rows(
     rows = []
     for line in receivable_lines:
         bill = line.bill
-        receivable_date = getattr(line, 'receivable_date', None) or bill.receivable_date
-        due_date = getattr(line, 'due_date', None) or bill.due_date
+        receivable_date = line.receivable_date
+        due_date = line.due_date
         line_mappings = mappings_by_line.get(line.pk, [])
         line_allocations = allocations_by_line.get(line.pk, [])
         active_mappings = [mapping for mapping in line_mappings if mapping.status == 'active']
@@ -86,6 +86,8 @@ def build_revenue_event_rows(
                 'billing_period': bill.billing_period,
                 'receivable_date': receivable_date,
                 'due_date': due_date,
+                'amount': line.amount,
+                'sla_deduction': getattr(line, 'sla_deduction', ZERO),
                 'net_amount': line.net_amount,
                 'mapped_amount': mapped_amount,
                 'receipted_amount': receipted_amount,
@@ -99,7 +101,9 @@ def build_revenue_event_rows(
                 'is_confirmed': is_confirmed,
                 'confirm_status': bill.confirm_status,
                 'coordination_status': getattr(bill, 'coordination_status', 'pending'),
-                'coordination_status_label': getattr(bill, 'get_coordination_status_display', lambda: '待协调/跟进中')(),
+                'coordination_status_label': getattr(
+                    bill, 'get_coordination_status_display', lambda: '待协调/跟进中'
+                )(),
                 'expected_pay_date': getattr(bill, 'expected_pay_date', None),
                 'coordination_notes': getattr(bill, 'coordination_notes', ''),
                 'mappings': [

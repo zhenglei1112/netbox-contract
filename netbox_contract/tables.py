@@ -381,8 +381,6 @@ from .models import (
     RevenueContractLine,
     RevenueBillingRule,
     RevenueBillingSegment,
-    RevenueTriggerRecord,
-    RevenueAdjustmentRecord,
     RevenueReceivableBill,
     RevenueReceivableLine,
     RevenueInvoice,
@@ -396,6 +394,7 @@ from .models import (
 
 
 REVENUE_DISPLAY_VALUE_MAP = {
+    'billing_cycle_mode': {'calendar': '自然周期', 'anniversary': '服务起始日滚动（对日）'},
     'billing_cycle': {
         'month': '月度',
         'quarter': '季度',
@@ -414,11 +413,6 @@ REVENUE_DISPLAY_VALUE_MAP = {
         '0': '保留0位',
         '1': '保留1位',
         '2': '保留2位',
-    },
-    'trigger_event': {
-        'activation': '开通',
-        'acceptance': '验收',
-        'delivery': '交付',
     },
     'change_trigger': {
         'normal': '正常计费',
@@ -469,8 +463,23 @@ class RevenueCustomerListTable(NetBoxTable):
 class RevenueProjectListTable(NetBoxTable):
     name = tables.Column(linkify=True)
     customer = tables.Column(linkify=True)
-    status = columns.ChoiceFieldColumn()
+    project_type = tables.Column(verbose_name=_('项目类型'))
+    status = tables.Column(verbose_name=_('状态'))
     actions = columns.ActionsColumn(actions=('edit', 'delete'))
+
+    def render_project_type(self, record):
+        from .project_badges import render_project_badge
+        return render_project_badge('project_type', record.project_type, record.get_project_type_display())
+
+    def render_status(self, record):
+        from .project_badges import render_project_badge
+        return render_project_badge('status', record.status, record.get_status_display())
+
+    def value_project_type(self, record):
+        return record.get_project_type_display()
+
+    def value_status(self, record):
+        return record.get_status_display()
 
     class Meta(NetBoxTable.Meta):
         model = RevenueProject
@@ -528,6 +537,8 @@ class RevenueContractVersionListTable(NetBoxTable):
 
 
 class RevenueContractLineListTable(NetBoxTable):
+    calculated_amount = tables.Column(verbose_name='合同项金额 / 周期基础金额', orderable=False)
+
     contract = tables.Column(linkify=True)
     project = tables.Column(linkify=True)
     revenue_order = tables.Column(linkify=True)
@@ -536,18 +547,23 @@ class RevenueContractLineListTable(NetBoxTable):
 
     class Meta(NetBoxTable.Meta):
         model = RevenueContractLine
-        fields = ('pk', 'contract', 'project', 'revenue_order', 'order_id', 'charge_item', 'unit_price', 'quantity', 'unit', 'status', 'actions')
-        default_columns = ('contract', 'project', 'revenue_order', 'charge_item', 'unit_price', 'quantity', 'status')
+        fields = ('pk', 'contract', 'project', 'revenue_order', 'order_id', 'charge_item', 'pricing_mode', 'calculated_amount', 'unit_price', 'quantity', 'unit', 'status', 'actions')
+        default_columns = ('contract', 'project', 'revenue_order', 'charge_item', 'pricing_mode', 'calculated_amount', 'status')
 
 
 class RevenueBillingRuleListTable(NetBoxTable):
+    billing_cycle_mode = tables.Column(verbose_name='周期模式')
+
+    def render_billing_cycle_mode(self, record):
+        return record.get_billing_cycle_mode_display() if record.rule_type == 'recurring' else '—'
+
     contract_line = tables.Column(linkify=True)
     actions = columns.ActionsColumn(actions=('edit', 'delete'))
 
     class Meta(NetBoxTable.Meta):
         model = RevenueBillingRule
-        fields = ('pk', 'contract_line', 'rule_type', 'billing_cycle', 'billing_direction', 'bill_generation_day', 'trigger_event', 'trigger_offset_days', 'status', 'actions')
-        default_columns = ('contract_line', 'rule_type', 'billing_cycle', 'billing_direction', 'trigger_event', 'trigger_offset_days', 'status')
+        fields = ('pk', 'contract_line', 'rule_type', 'amount_method', 'billing_cycle', 'billing_cycle_mode', 'billing_direction', 'bill_generation_day', 'receivable_date', 'status', 'actions')
+        default_columns = ('contract_line', 'rule_type', 'amount_method', 'billing_cycle', 'billing_cycle_mode', 'billing_direction', 'receivable_date', 'status')
 
 
 class RevenueBillingSegmentListTable(NetBoxTable):
@@ -561,27 +577,8 @@ class RevenueBillingSegmentListTable(NetBoxTable):
         default_columns = ('contract_line', 'segment_start', 'segment_end', 'amount')
 
 
-class RevenueTriggerRecordListTable(NetBoxTable):
-    contract_line = tables.Column(linkify=True)
-    billing_rule = tables.Column(linkify=True)
-    status = columns.ChoiceFieldColumn()
-    actions = columns.ActionsColumn(actions=('edit', 'delete'))
-
-    class Meta(NetBoxTable.Meta):
-        model = RevenueTriggerRecord
-        fields = ('pk', 'contract_line', 'billing_rule', 'event_code', 'trigger_event', 'expected_trigger_date', 'actual_trigger_date', 'event_amount', 'event_percentage', 'status', 'source_system', 'external_id', 'actions')
-        default_columns = ('contract_line', 'billing_rule', 'event_code', 'trigger_event', 'expected_trigger_date', 'actual_trigger_date', 'event_amount', 'status')
 
 
-class RevenueAdjustmentRecordListTable(NetBoxTable):
-    receivable_line = tables.Column(linkify=True)
-    status = columns.ChoiceFieldColumn()
-    actions = columns.ActionsColumn(actions=('edit', 'delete'))
-
-    class Meta(NetBoxTable.Meta):
-        model = RevenueAdjustmentRecord
-        fields = ('pk', 'receivable_line', 'adjustment_type', 'adjustment_date', 'amount', 'reason', 'source_system', 'status', 'actions')
-        default_columns = ('receivable_line', 'adjustment_type', 'adjustment_date', 'amount', 'status')
 
 class RevenueReceivableBillListTable(NetBoxTable):
     bill_code = tables.Column(linkify=True)
@@ -592,22 +589,21 @@ class RevenueReceivableBillListTable(NetBoxTable):
 
     class Meta(NetBoxTable.Meta):
         model = RevenueReceivableBill
-        fields = ('pk', 'bill_code', 'customer', 'contract', 'billing_period', 'amount', 'net_amount', 'invoiced_amount', 'receipted_amount', 'confirm_status', 'coordination_status', 'expected_pay_date', 'actions')
-        default_columns = ('bill_code', 'customer', 'contract', 'billing_period', 'net_amount', 'confirm_status', 'coordination_status')
+        fields = ('pk', 'bill_code', 'customer', 'contract', 'billing_period', 'amount', 'sla_deduction', 'net_amount', 'invoiced_amount', 'receipted_amount', 'confirm_status', 'coordination_status', 'expected_pay_date', 'actions')
+        default_columns = ('bill_code', 'customer', 'contract', 'billing_period', 'sla_deduction', 'net_amount', 'confirm_status', 'coordination_status')
 
 
 class RevenueReceivableLineListTable(NetBoxTable):
     bill = tables.Column(linkify=True)
     contract_line = tables.Column(linkify=True)
     billing_rule = tables.Column(linkify=True)
-    trigger_record = tables.Column(linkify=True)
     status = columns.ChoiceFieldColumn()
     actions = columns.ActionsColumn(actions=('edit', 'delete'))
 
     class Meta(NetBoxTable.Meta):
         model = RevenueReceivableLine
-        fields = ('pk', 'bill', 'contract_line', 'billing_rule', 'trigger_record', 'canonical_period', 'start_date', 'end_date', 'receivable_date', 'due_date', 'amount', 'adjusted_amount', 'net_amount', 'status', 'risk_status', 'actions')
-        default_columns = ('bill', 'contract_line', 'canonical_period', 'start_date', 'end_date', 'net_amount', 'status')
+        fields = ('pk', 'bill', 'contract_line', 'billing_rule', 'canonical_period', 'start_date', 'end_date', 'receivable_date', 'due_date', 'amount', 'sla_deduction', 'net_amount', 'status', 'risk_status', 'actions')
+        default_columns = ('bill', 'contract_line', 'canonical_period', 'start_date', 'end_date', 'sla_deduction', 'net_amount', 'status')
 
 
 class RevenueInvoiceListTable(NetBoxTable):
@@ -704,12 +700,6 @@ def _apply_revenue_table_headers():
         RevenueBillingSegmentListTable: {
             'contract_line': '合同项', 'billing_rule': '计费规则', 'actions': '操作',
         },
-        RevenueTriggerRecordListTable: {
-            'contract_line': '合同项', 'billing_rule': '计费规则', 'status': '状态', 'actions': '操作',
-        },
-        RevenueAdjustmentRecordListTable: {
-            'receivable_line': '应收明细', 'status': '状态', 'actions': '操作',
-        },
         RevenueReceivableBillListTable: {
             'bill_code': '应收账单编号', 'customer': '客户', 'contract': '合同', 'actions': '操作',
         },
@@ -760,8 +750,8 @@ def _format_chinese_datetime(value):
 REVENUE_TABLES = (
     RevenueCustomerListTable, RevenueProjectListTable, RevenueContractListTable,
     RevenueContractProjectListTable, RevenueOrderListTable, RevenueContractVersionListTable, RevenueContractLineListTable,
-    RevenueBillingRuleListTable, RevenueBillingSegmentListTable, RevenueTriggerRecordListTable,
-    RevenueAdjustmentRecordListTable, RevenueReceivableBillListTable, RevenueReceivableLineListTable,
+    RevenueBillingRuleListTable, RevenueBillingSegmentListTable,
+    RevenueReceivableBillListTable, RevenueReceivableLineListTable,
     RevenueInvoiceListTable, RevenueInvoiceLineListTable, RevenueInvoiceMappingListTable,
     RevenueReceiptListTable, RevenueReceiptAllocationListTable, RevenueSyncLogListTable,
 )
@@ -771,7 +761,7 @@ def _apply_revenue_datetime_formats():
     date_fields = {
         'sign_date', 'start_date', 'end_date', 'valid_from', 'valid_to',
         'segment_start', 'segment_end',
-        'expected_trigger_date', 'actual_trigger_date', 'adjustment_date', 'receivable_date', 'due_date',
+        'receivable_date', 'due_date',
         'invoice_date', 'receipt_date',
     }
     datetime_fields = {'created', 'last_updated'}

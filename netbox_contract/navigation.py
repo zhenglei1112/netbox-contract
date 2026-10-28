@@ -124,8 +124,6 @@ _revenue_menu_specs = (
     ('revenuecontractversion', _("合同版本")),
     ('revenuecontractline', _("合同项")),
     ('revenuebillingrule', _("计费规则")),
-    ('revenuetriggerrecord', _("触发记录")),
-    ('revenueadjustmentrecord', _("调整记录")),
     ('revenuereceivablebill', _("应收账单")),
     ('revenuereceivableline', _("应收明细")),
     ('revenueinvoice', _("发票")),

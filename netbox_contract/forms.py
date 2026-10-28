@@ -29,6 +29,7 @@ from utilities.forms.fields import (
 from utilities.forms.widgets import DatePicker, HTMXSelect
 
 from .constants import ASSIGNEMENT_MODELS, SERVICE_PROVIDER_MODELS
+from .billing_rule_fields import BILLING_RULE_FIELDS, BILLING_RULE_TYPES
 
 
 from .models import (
@@ -764,7 +765,6 @@ class AccountingDimensionBulkEditForm(NetBoxModelBulkEditForm):
 from .models import (
     RevenueCustomer, RevenueProject, RevenueContract, RevenueContractProject, RevenueOrder, RevenueContractVersion,
     RevenueContractLine, RevenueBillingRule, RevenueBillingSegment,
-    RevenueTriggerRecord, RevenueAdjustmentRecord,
     RevenueReceivableBill, RevenueReceivableLine, RevenueInvoice,
     RevenueInvoiceLine, RevenueInvoiceMapping, RevenueReceipt, RevenueReceiptAllocation,
     RevenueSyncLog,
@@ -777,6 +777,17 @@ class RevenueModelForm(NetBoxModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._localize_framework_labels()
+        for field in self.fields.values():
+            if (isinstance(field, forms.DateField)
+                    and not isinstance(field, forms.DateTimeField)
+                    and not field.widget.is_hidden):
+                attrs = field.widget.attrs.copy()
+                attrs['data-revenue-date-picker'] = ''
+                field.widget = DatePicker(attrs=attrs)
+                field.widget.attrs['class'] = ' '.join(dict.fromkeys([
+                    *attrs.get('class', '').split(), 'date-picker',
+                ]))
+                field.widget.attrs['placeholder'] = '年-月-日'
 
     def _localize_framework_labels(self):
         changelog_field = self.fields.get('changelog_message')
@@ -793,8 +804,7 @@ _REVENUE_FORM_FIELDS = {
     RevenueProject: (
         'name', 'customer', 'project_manager', 'sales_owner',
         'business_owner', 'project_type', 'status',
-        'accumulated_receivable', 'accumulated_invoice',
-        'accumulated_receipt', 'tags',
+        'tags',
     ),
     RevenueContract: (
         'contract_code', 'name', 'customer', 'contract_type', 'projects',
@@ -814,14 +824,13 @@ _REVENUE_FORM_FIELDS = {
     ),
     RevenueContractLine: (
         'contract', 'contract_version', 'project', 'revenue_order',
-        'order_id', 'product_category', 'charge_item', 'unit_price',
+        'product_category', 'charge_item', 'pricing_mode', 'agreed_amount', 'unit_price',
         'quantity', 'unit', 'valid_from', 'valid_to', 'status', 'tags',
     ),
     RevenueBillingRule: (
-        'contract_line', 'contract_version', 'rule_type', 'trigger_event',
-        'trigger_offset_days', 'stage_amount_mode', 'fixed_amount',
-        'milestone_percentage', 'total_cap_amount', 'unit_price', 'quantity',
-        'valid_from', 'valid_to', 'billing_cycle', 'billing_direction',
+        'contract_line', 'contract_version', 'rule_type', 'amount_method', 'receivable_date', 'fixed_amount',
+        'milestone_percentage', 'unit_price', 'quantity',
+        'valid_from', 'valid_to', 'billing_cycle', 'billing_cycle_mode', 'billing_direction',
         'billing_month_offset', 'bill_generation_day', 'is_month_end',
         'payment_term_days', 'proration_rule', 'rounding_precision',
         'is_active', 'status', 'tags',
@@ -831,29 +840,18 @@ _REVENUE_FORM_FIELDS = {
         'unit_price', 'quantity', 'amount', 'change_trigger',
         'billing_rule_snapshot', 'tags',
     ),
-    RevenueTriggerRecord: (
-        'contract_line', 'billing_rule', 'event_code', 'trigger_event',
-        'expected_trigger_date', 'actual_trigger_date', 'event_amount',
-        'event_percentage', 'status', 'source_system', 'external_id',
-        'notes', 'tags',
-    ),
-    RevenueAdjustmentRecord: (
-        'receivable_line', 'adjustment_type', 'adjustment_date',
-        'amount', 'reason', 'source_system', 'external_id', 'status', 'tags',
-    ),
     RevenueReceivableBill: (
         'bill_code', 'customer', 'contract', 'project', 'billing_period',
-        'receivable_date', 'due_date', 'amount', 'adjusted_amount',
-        'net_amount', 'invoiced_amount', 'receipted_amount', 'confirm_status',
+        'receivable_date', 'due_date', 'amount', 'invoiced_amount', 'receipted_amount', 'confirm_status',
         'invoice_status', 'receipt_status', 'ageing_status', 'risk_status',
         'coordination_status', 'expected_pay_date', 'coordination_notes',
         'tags',
     ),
     RevenueReceivableLine: (
-        'bill', 'contract_line', 'billing_rule', 'trigger_record',
+        'bill', 'contract_line', 'billing_rule',
         'status', 'canonical_period',
         'start_date', 'end_date', 'receivable_date', 'due_date', 'amount',
-        'adjusted_amount', 'net_amount', 'risk_status', 'idempotent_key',
+        'sla_deduction', 'risk_status', 'idempotent_key',
         'tags',
     ),
     RevenueInvoice: (
@@ -905,6 +903,220 @@ for _revenue_model in _REVENUE_FORM_MODELS:
         (NetBoxModelFilterSetForm,),
         {'model': _revenue_model},
     )
+
+
+class RevenueCustomerFilterForm(NetBoxModelFilterSetForm):
+    model = RevenueCustomer
+
+    name = forms.CharField(required=False, label=_('名称'))
+    short_name = forms.CharField(required=False, label=_('简称'))
+    usci = forms.CharField(required=False, label=_('统一社会信用代码'))
+    finance_code = forms.CharField(required=False, label=_('财务系统编码'))
+    eip_code = forms.CharField(required=False, label=_('EIP系统编码'))
+    customer_type = forms.MultipleChoiceField(
+        choices=RevenueCustomer._meta.get_field('customer_type').choices,
+        required=False,
+        label=_('客户类型'),
+    )
+    sales_owner = DynamicModelMultipleChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        required=False,
+        label=_('销售负责人'),
+    )
+    business_owner = DynamicModelMultipleChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        required=False,
+        label=_('商务负责人'),
+    )
+    is_risk = forms.NullBooleanField(
+        required=False,
+        widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES),
+        label=_('风险客户'),
+    )
+    address_phone = forms.CharField(required=False, label=_('地址与电话'))
+    bank_account = forms.CharField(required=False, label=_('开户行及账号'))
+    tag = TagFilterField(model)
+
+
+class RevenueCustomerForm(RevenueModelForm):
+    sales_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        label=_('销售负责人'),
+    )
+    business_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        label=_('商务负责人'),
+    )
+
+    class Meta:
+        model = RevenueCustomer
+        fields = _REVENUE_FORM_FIELDS[RevenueCustomer]
+
+    # These model fields store text; resolve selections to stable, unique usernames.
+    def clean_sales_owner(self):
+        return self.cleaned_data['sales_owner'].get_username()
+
+    def clean_business_owner(self):
+        return self.cleaned_data['business_owner'].get_username()
+
+
+class RevenueCustomerBulkEditForm(NetBoxModelBulkEditForm):
+    model = RevenueCustomer
+
+    sales_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        required=False,
+        label=_('销售负责人'),
+    )
+    business_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        required=False,
+        label=_('商务负责人'),
+    )
+
+    def clean_sales_owner(self):
+        user = self.cleaned_data['sales_owner']
+        return user.get_username() if user else ''
+
+    def clean_business_owner(self):
+        user = self.cleaned_data['business_owner']
+        return user.get_username() if user else ''
+
+
+class RevenueProjectForm(RevenueModelForm):
+    class Meta:
+        model = RevenueProject
+        fields = _REVENUE_FORM_FIELDS[RevenueProject]
+        widgets = {
+            'project_type': forms.Select(attrs={'data-revenue-project-choice': 'project_type'}),
+            'status': forms.Select(attrs={'data-revenue-project-choice': 'status'}),
+        }
+
+    project_manager = DynamicModelChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, label=_('项目经理'),
+    )
+    sales_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, label=_('销售负责人'),
+    )
+    business_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, label=_('商务负责人'),
+    )
+
+    def clean_project_manager(self):
+        return self.cleaned_data['project_manager'].get_username()
+
+    def clean_sales_owner(self):
+        return self.cleaned_data['sales_owner'].get_username()
+
+    def clean_business_owner(self):
+        return self.cleaned_data['business_owner'].get_username()
+
+
+class RevenueProjectFilterForm(NetBoxModelFilterSetForm):
+    model = RevenueProject
+
+    name = forms.CharField(required=False, label=_('名称'))
+    customer = DynamicModelMultipleChoiceField(
+        queryset=RevenueCustomer.objects.all(), required=False, label=_('客户'),
+    )
+    project_manager = DynamicModelMultipleChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, required=False, label=_('项目经理'),
+    )
+    sales_owner = DynamicModelMultipleChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, required=False, label=_('销售负责人'),
+    )
+    business_owner = DynamicModelMultipleChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, required=False, label=_('商务负责人'),
+    )
+    project_type = forms.MultipleChoiceField(
+        choices=RevenueProject._meta.get_field('project_type').choices,
+        required=False, label=_('项目类型'),
+        widget=forms.SelectMultiple(attrs={'data-revenue-project-choice': 'project_type'}),
+    )
+    status = forms.MultipleChoiceField(
+        choices=RevenueProject._meta.get_field('status').choices,
+        required=False, label=_('状态'),
+        widget=forms.SelectMultiple(attrs={'data-revenue-project-choice': 'status'}),
+    )
+    accumulated_receivable = forms.DecimalField(
+        max_digits=14, decimal_places=2, required=False, label=_('累计应收金额'),
+    )
+    accumulated_invoice = forms.DecimalField(
+        max_digits=14, decimal_places=2, required=False, label=_('累计开票金额'),
+    )
+    accumulated_receipt = forms.DecimalField(
+        max_digits=14, decimal_places=2, required=False, label=_('累计回款金额'),
+    )
+    tag = TagFilterField(model)
+
+
+class RevenueProjectBulkEditForm(RevenueCustomerBulkEditForm):
+    model = RevenueProject
+
+    customer = DynamicModelChoiceField(
+        queryset=RevenueCustomer.objects.all(), required=False, label=_('客户'),
+    )
+    project_manager = DynamicModelChoiceField(
+        queryset=User.objects.all(), to_field_name='username',
+        context={'value': 'username'}, required=False, label=_('项目经理'),
+    )
+    project_type = forms.ChoiceField(
+        choices=[('', '---------'), *RevenueProject._meta.get_field('project_type').choices],
+        required=False, label=_('项目类型'),
+        widget=forms.Select(attrs={'data-revenue-project-choice': 'project_type'}),
+    )
+    status = forms.ChoiceField(
+        choices=[('', '---------'), *RevenueProject._meta.get_field('status').choices],
+        required=False, label=_('状态'),
+        widget=forms.Select(attrs={'data-revenue-project-choice': 'status'}),
+    )
+
+    def clean_project_manager(self):
+        user = self.cleaned_data['project_manager']
+        return user.get_username() if user else ''
+
+
+class RevenueContractForm(RevenueModelForm):
+    sales_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        label=_('销售负责人'),
+    )
+    business_owner = DynamicModelChoiceField(
+        queryset=User.objects.all(),
+        to_field_name='username',
+        context={'value': 'username'},
+        label=_('商务负责人'),
+    )
+
+    class Meta:
+        model = RevenueContract
+        fields = _REVENUE_FORM_FIELDS[RevenueContract]
+
+    def clean_sales_owner(self):
+        return self.cleaned_data['sales_owner'].get_username()
+
+    def clean_business_owner(self):
+        return self.cleaned_data['business_owner'].get_username()
 
 
 class RevenueContractVersionForm(RevenueModelForm):
@@ -972,12 +1184,17 @@ class RevenueContractLineForm(RevenueModelForm):
         },
         required=False,
         label='订单/开工单',
-        help_text='仅显示所选合同及项目下的订单；原订单号字段仅用于历史数据核对。',
+        help_text='仅显示所选合同及项目下的订单。',
     )
 
     class Meta:
         model = RevenueContractLine
         fields = _REVENUE_FORM_FIELDS[RevenueContractLine]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .services.revenue_pricing_forms import configure_line_form
+        configure_line_form(self)
 
 
 class RevenueBillingRuleForm(RevenueModelForm):
@@ -997,6 +1214,37 @@ class RevenueBillingRuleForm(RevenueModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        from .services.revenue_pricing_forms import configure_rule_form
+        configure_rule_form(self)
+        self.fields['rule_type'].widget.attrs['data-billing-rule-type'] = ''
+        rule_type = self['rule_type'].value()
+        if self.is_bound and not self.data.get(self.add_prefix('billing_cycle_mode')):
+            self.data = self.data.copy()
+            self.data[self.add_prefix('billing_cycle_mode')] = (
+                getattr(getattr(self, 'instance', None), 'billing_cycle_mode', 'calendar') or 'calendar'
+            )
+        # Normalize before field validation, including stale values from edited rules.
+        if self.is_bound and rule_type in BILLING_RULE_TYPES:
+            self.data = self.data.copy()
+        for name, (types, required, inactive_value) in BILLING_RULE_FIELDS.items():
+            field = self.fields[name]
+            field.required = required and rule_type in types
+            field.widget.attrs.update({
+                'data-billing-rule-types': ' '.join(types),
+                'data-billing-rule-required': 'true' if required else 'false',
+            })
+            if self.is_bound and rule_type in BILLING_RULE_TYPES and rule_type not in types:
+                self.data[self.add_prefix(name)] = inactive_value
+        for name, default in (
+            ('billing_cycle_mode', 'calendar'), ('proration_rule', 'actual_days'), ('rounding_precision', '2'),
+        ):
+            if not self.initial.get(name):
+                self.initial[name] = default
+        self.fields['billing_cycle_mode'].help_text = '对日模式以规则生效起始日为锚点，留空时使用合同项起始日；短月取月末，后续恢复原日期。'
+        self.fields['unit_price'].help_text = '可选；留空时使用合同项单价。'
+        self.fields['quantity'].help_text = '可选；留空时使用合同项数量。'
+        self.fields['bill_generation_day'].help_text = '周期性计费必填；月末出账时仍需填写，出账日期以月末为准。'
+        self.fields['receivable_date'].help_text = '当天及之后可手动生成应收；分期收款请设置多条规则。'
         # 允许从 GET 参数中基于 contract_line 自动反推 contract_version
         initial_line = self.initial.get('contract_line')
         if initial_line and not self.initial.get('contract_version'):
@@ -1012,7 +1260,9 @@ class RevenueBillingRuleForm(RevenueModelForm):
                 pass
 
     def clean(self):
-        cleaned_data = super().clean()
+        super().clean()
+        # NetBox's validation mixins may return None; use the form's cleaned data.
+        cleaned_data = self.cleaned_data
         contract_line = cleaned_data.get('contract_line')
         contract_version = cleaned_data.get('contract_version')
         if contract_line and not contract_version:
@@ -1020,20 +1270,6 @@ class RevenueBillingRuleForm(RevenueModelForm):
         return cleaned_data
 
 
-class RevenueTriggerRecordForm(RevenueModelForm):
-    contract_line = DynamicModelChoiceField(
-        queryset=RevenueContractLine.objects.all(),
-        label='合同项',
-    )
-    billing_rule = DynamicModelChoiceField(
-        queryset=RevenueBillingRule.objects.all(),
-        query_params={'contract_line_id': '$contract_line'},
-        label='计费规则',
-    )
-
-    class Meta:
-        model = RevenueTriggerRecord
-        fields = _REVENUE_FORM_FIELDS[RevenueTriggerRecord]
 
 class RevenueReceivableGenerationForm(forms.Form):
     billing_period = forms.CharField(
@@ -1058,3 +1294,31 @@ class RevenueReceivableGenerationForm(forms.Form):
         except ValueError:
             raise ValidationError('\u8d26\u671f\u683c\u5f0f\u5fc5\u987b\u4e3a YYYY-MM\u3002')
         return f'{year:04d}-{month:02d}'
+
+
+class RevenueGenerationCalendarForm(forms.Form):
+    range_type = forms.ChoiceField(choices=(('month', '按月'), ('quarter', '按季度'), ('year', '按年')))
+    year = forms.IntegerField(min_value=1900, max_value=9998)
+    month = forms.IntegerField(min_value=1, max_value=12, required=False)
+    quarter = forms.IntegerField(min_value=1, max_value=4, required=False)
+    confirm_status = forms.ChoiceField(choices=(('draft', '草稿'), ('confirmed', '已确认')), initial='draft')
+
+    def clean(self):
+        from calendar import monthrange
+        from datetime import date
+
+        data = super().clean()
+        kind, year = data.get('range_type'), data.get('year')
+        month = data.get('month')
+        quarter = data.get('quarter')
+        if kind == 'month' and month is None:
+            self.add_error('month', '请选择月份。')
+        if kind == 'quarter' and quarter is None:
+            self.add_error('quarter', '请选择季度。')
+        if self.errors or not year:
+            return data
+        first = month if kind == 'month' else ((quarter - 1) * 3 + 1 if kind == 'quarter' else 1)
+        last = first if kind == 'month' else (first + 2 if kind == 'quarter' else 12)
+        data['start'] = date(year, first, 1)
+        data['end'] = date(year, last, monthrange(year, last)[1])
+        return data

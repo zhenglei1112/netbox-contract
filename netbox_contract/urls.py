@@ -326,6 +326,10 @@ urlpatterns = [
 ]
 
 urlpatterns += [
+    path('revenue/customers/edit/', views.RevenueCustomerBulkEditView.as_view(), name='revenuecustomer_bulk_edit'),
+    path('revenue/customers/rename/', views.RevenueCustomerBulkRenameView.as_view(), name='revenuecustomer_bulk_rename'),
+    path('revenue/projects/edit/', views.RevenueProjectBulkEditView.as_view(), name='revenueproject_bulk_edit'),
+    path('revenue/projects/rename/', views.RevenueProjectBulkRenameView.as_view(), name='revenueproject_bulk_rename'),
     path('revenue/receivables/overview/', views.RevenueReceivableOverviewView.as_view(), name='revenuereceivable_overview'),
     path('revenue/contracts/<int:pk>/generate-receivables/', views.RevenueContractGenerateReceivablesView.as_view(), name='revenuecontract_generate_receivables'),
     path('revenue/contracts/<int:pk>/events/export/', views.RevenueContractEventExportView.as_view(), name='revenuecontract_event_export'),
@@ -343,8 +347,6 @@ _REVENUE_URL_SPECS = [
     ('revenue/contract-lines', 'revenuecontractline', models.RevenueContractLine, views.RevenueContractLineListView, views.RevenueContractLineEditView, views.RevenueContractLineDeleteView),
     ('revenue/billing-rules', 'revenuebillingrule', models.RevenueBillingRule, views.RevenueBillingRuleListView, views.RevenueBillingRuleEditView, views.RevenueBillingRuleDeleteView),
     ('revenue/billing-segments', 'revenuebillingsegment', models.RevenueBillingSegment, views.RevenueBillingSegmentListView, views.RevenueBillingSegmentEditView, views.RevenueBillingSegmentDeleteView),
-    ('revenue/trigger-records', 'revenuetriggerrecord', models.RevenueTriggerRecord, views.RevenueTriggerRecordListView, views.RevenueTriggerRecordEditView, views.RevenueTriggerRecordDeleteView),
-    ('revenue/adjustment-records', 'revenueadjustmentrecord', models.RevenueAdjustmentRecord, views.RevenueAdjustmentRecordListView, views.RevenueAdjustmentRecordEditView, views.RevenueAdjustmentRecordDeleteView),
     ('revenue/receivable-bills', 'revenuereceivablebill', models.RevenueReceivableBill, views.RevenueReceivableBillListView, views.RevenueReceivableBillEditView, views.RevenueReceivableBillDeleteView),
     ('revenue/receivable-lines', 'revenuereceivableline', models.RevenueReceivableLine, views.RevenueReceivableLineListView, views.RevenueReceivableLineEditView, views.RevenueReceivableLineDeleteView),
     ('revenue/invoices', 'revenueinvoice', models.RevenueInvoice, views.RevenueInvoiceListView, views.RevenueInvoiceEditView, views.RevenueInvoiceDeleteView),

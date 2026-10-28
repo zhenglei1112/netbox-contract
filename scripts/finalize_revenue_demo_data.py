@@ -33,10 +33,8 @@ def main():
         copy_fields = {k: line[k] for k in ['contract', 'contract_version', 'project', 'product_category', 'unit_price', 'quantity', 'unit']}
         july_line = s.create('contract-lines', **copy_fields, charge_item=line['charge_item']+'（七月批次）',
                              revenue_order=july_order['id'], valid_from='2026-07-01', valid_to='2026-07-31', status='active')
-        rule_fields = {k: rule[k] for k in ['contract_version', 'rule_type', 'trigger_event', 'trigger_offset_days', 'proration_rule', 'rounding_precision', 'is_active', 'status']}
-        july_rule = s.create('billing-rules', contract_line=july_line['id'], **rule_fields)
-        trigger = next(t for t in data['trigger-records'] if t['billing_rule'] == rule['id'] and t['actual_trigger_date'] == '2026-07-01')
-        s.patch('trigger-records', trigger, billing_rule=july_rule['id'])
+        rule_fields = {k: rule[k] for k in ['contract_version', 'rule_type', 'amount_method', 'fixed_amount', 'milestone_percentage', 'proration_rule', 'rounding_precision', 'is_active', 'status']}
+        july_rule = s.create('billing-rules', contract_line=july_line['id'], receivable_date='2026-07-01', **rule_fields)
         for row in [r for r in data['receivable-lines'] if r['contract_line'] == line['id'] and r['start_date'] == '2026-07-01']:
             s.patch('receivable-lines', row, contract_line=july_line['id'], billing_rule=july_rule['id'])
         for row in [r for r in data['billing-segments'] if r['contract_line'] == line['id'] and r['segment_start'] == '2026-07-01']:
@@ -46,7 +44,7 @@ def main():
                 revenue_order=august_order['id'], valid_from='2026-08-01', valid_to='2026-08-31')
     s.patch('contracts', c18, total_amount='200000.00',
             sync_log='虚构演示：年度租用12万元，七月、八月两批交付验收各4万元；合并账单、跨应收映射和分次回款。')
-    # Inactive facts remain historical; every active stage rule has one confirmed date.
+    # Inactive facts remain historical; every active stage rule has one receivable date.
     data = {m: s.all_rows(m) for m in s.MODELS}
     rules = {r['id']: r for r in data['billing-rules']}
     for row in data['receivable-lines']:
@@ -55,10 +53,7 @@ def main():
             key = f'{row["contract_line"]}-{rule["id"]}-{row["start_date"][:7]}-{row["start_date"].replace("-", "")}-{row["end_date"].replace("-", "")}'
             fields = {'idempotent_key': key}
         else:
-            facts = [t for t in data['trigger-records'] if t['billing_rule'] == rule['id'] and t['status'] == 'confirmed']
-            if len(facts) != 1:
-                raise RuntimeError(f'Rule {rule["id"]} must have one confirmed trigger')
-            key = f'{rule["rule_type"]}-{row["contract_line"]}-{rule["id"]}-{rule["trigger_event"]}-{facts[0]["actual_trigger_date"].replace("-", "")}'
+            key = f'stage-line-{row["contract_line"]}-rule-{rule["id"]}-dated'
             fields = dict(idempotent_key=key, start_date=row['receivable_date'], end_date=row['receivable_date'])
         s.patch('receivable-lines', row, **fields)
     s.verify()

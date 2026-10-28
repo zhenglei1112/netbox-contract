@@ -2,11 +2,11 @@
 <div class="card mb-3">
   <div class="card-header"><div>
     <h3 class="card-title mb-0">{% if revenue_fiscal.all_periods %}全部期间{% else %}{{ revenue_fiscal.selected }} 财年 1～12 月{% endif %}实际发生额</h3>
-    <div class="rev-portfolio-subtle">新增按应收日期，回款按到账日期（含收回往年款项），调整按生效日期。两条色带独立比较，不相加；未来月份不填预测金额。点击月份查看发生明细。</div>
+    <div class="rev-portfolio-subtle">新增按应收日期，回款按到账日期（含收回往年款项），SLA扣款按应收日期。两条色带独立比较，不相加；未来月份不填预测金额。点击月份查看发生明细。</div>
   </div></div>
   <div class="table-responsive">
     <table class="table table-hover mb-0">
-      <thead><tr><th>月份</th><th style="min-width:160px">新增 / 回款</th><th class="text-end">新增应收</th><th class="text-end">应收调整</th><th class="text-end">实际回款</th><th class="text-end">月末未收余额</th></tr></thead>
+      <thead><tr><th>月份</th><th style="min-width:160px">新增 / 回款</th><th class="text-end">新增应收</th><th class="text-end">SLA扣款</th><th class="text-end">实际回款</th><th class="text-end">月末未收余额</th></tr></thead>
       <tbody>{% for month in revenue_fiscal.months %}
         <tr{% if month.is_active %} class="table-active"{% endif %}>
           <td><a href="?{{ month.query_string }}#fiscal-month-details">{{ month.label }}</a>{% if month.future %}<div class="rev-portfolio-subtle">尚未发生</div>{% endif %}</td>
@@ -15,7 +15,7 @@
             <div class="rev-month-track" style="height:8px" title="回款 {{ month.receipts|floatformat:2 }}"><div style="height:100%;background:#16a34a;width:{{ month.receipts_percent|floatformat:'2u' }}%"></div></div>
           {% endif %}</td>
           <td class="text-end">{% if month.future %}—{% else %}{{ month.additions|floatformat:2|intcomma }}{% endif %}</td>
-          <td class="text-end">{% if month.future %}—{% else %}{{ month.adjustments|floatformat:2|intcomma }}{% endif %}</td>
+          <td class="text-end">{% if month.future %}—{% else %}{{ month.sla_deduction|floatformat:2|intcomma }}{% endif %}</td>
           <td class="text-end">{% if month.future %}—{% else %}{{ month.receipts|floatformat:2|intcomma }}{% endif %}</td>
           <td class="text-end">{% if month.future %}—{% else %}{{ month.closing|floatformat:2|intcomma }}{% endif %}</td>
         </tr>

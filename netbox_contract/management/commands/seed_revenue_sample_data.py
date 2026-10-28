@@ -119,10 +119,7 @@ class Command(BaseCommand):
                     'sales_owner': customer.sales_owner,
                     'business_owner': customer.business_owner,
                     'project_type': project_type,
-                    'status': 'operating',
-                    'accumulated_receivable': d('0'),
-                    'accumulated_invoice': d('0'),
-                    'accumulated_receipt': d('0'),
+                    'status': 'in_progress',
                 },
             )
             projects.append(project)
@@ -203,7 +200,7 @@ class Command(BaseCommand):
                     'receivable_date': date(2026, 4, 25),
                     'due_date': date(2026, 5, 25),
                     'amount': d('0'),
-                    'adjusted_amount': d('0'),
+                    'sla_deduction': d('0'),
                     'net_amount': d('0'),
                     'invoiced_amount': d('0'),
                     'receipted_amount': d('0'),
@@ -233,7 +230,7 @@ class Command(BaseCommand):
             for line_index, (line_suffix, charge_item, amount) in enumerate(line_specs, start=1):
                 contract_line, _ = RevenueContractLine.objects.update_or_create(
                     contract=contract,
-                    order_id=f'{PREFIX}-ORD-{suffix}-{line_suffix}',
+            charge_item=charge_item,
                     defaults={
                         'contract_version': version,
                         'project': project,
@@ -252,7 +249,6 @@ class Command(BaseCommand):
                     defaults={
                         'contract_version': version,
                         'rule_type': 'recurring',
-                        'trigger_event': '',
                         'billing_cycle': 'month',
                         'billing_direction': 'postpay',
                         'bill_generation_day': 25,
@@ -284,7 +280,7 @@ class Command(BaseCommand):
                         'start_date': date(2026, 4, 1),
                         'end_date': date(2026, 4, 30),
                         'amount': amount,
-                        'adjusted_amount': d('0'),
+                        'sla_deduction': d('0'),
                         'net_amount': amount,
                         'risk_status': 'normal',
                     },
@@ -380,7 +376,7 @@ class Command(BaseCommand):
                 'receivable_date': receivable_date,
                 'due_date': receivable_date + timedelta(days=30),
                 'amount': amount,
-                'adjusted_amount': d('0'),
+                'sla_deduction': d('0'),
                 'net_amount': amount,
                 'invoiced_amount': amount,
                 'receipted_amount': d('0'),
@@ -403,21 +399,25 @@ class Command(BaseCommand):
                 'change_trigger': 'normal',
                 'billing_rule_snapshot': {
                     'rule_type': rule.rule_type,
-                    'trigger_event': rule.trigger_event,
+                    'receivable_date': rule.receivable_date.isoformat() if rule.receivable_date else None,
                     'sample': True,
                 },
             },
         )
         receivable_line, _ = RevenueReceivableLine.objects.update_or_create(
-            idempotent_key=f'{PREFIX}-LINE-{suffix}-{chain_suffix}-{period}',
+            idempotent_key=(f'stage-line-{contract_line.pk}-rule-{rule.pk}-dated'
+                            if rule.rule_type in ('milestone', 'one_time')
+                            else f'{PREFIX}-LINE-{suffix}-{chain_suffix}-{period}'),
             defaults={
                 'bill': bill,
                 'contract_line': contract_line,
                 'billing_rule': rule,
+                'receivable_date': receivable_date,
+                'due_date': receivable_date + timedelta(days=rule.payment_term_days),
                 'start_date': receivable_date,
                 'end_date': receivable_date,
                 'amount': amount,
-                'adjusted_amount': d('0'),
+                'sla_deduction': d('0'),
                 'net_amount': amount,
                 'risk_status': 'normal',
             },
@@ -495,7 +495,7 @@ class Command(BaseCommand):
         for line in RevenueContractLine.objects.filter(
             contract_id__in=contract_ids
         ).select_related('contract', 'project'):
-            order_code = (line.order_id or '').strip()
+            order_code = f'{PREFIX}-ORD-{line.contract_id}-{line.pk}'
             if not order_code:
                 continue
             key = (line.contract_id, line.project_id, order_code)
@@ -528,10 +528,10 @@ class Command(BaseCommand):
                 pk__in=[line.pk for line in group['lines']]
             ).update(revenue_order=order)
 
-    def _create_stage_line_and_rule(self, contract, project, version, suffix, stage_suffix, charge_item, amount, trigger_event, planned_date):
+    def _create_stage_line_and_rule(self, contract, project, version, suffix, stage_suffix, charge_item, amount, planned_date):
         contract_line, _ = RevenueContractLine.objects.update_or_create(
             contract=contract,
-            order_id=f'{PREFIX}-STAGE-{suffix}-{stage_suffix}',
+            charge_item=charge_item,
             defaults={
                 'contract_version': version,
                 'project': project,
@@ -550,7 +550,9 @@ class Command(BaseCommand):
             defaults={
                 'contract_version': version,
                 'rule_type': 'milestone',
-                'trigger_event': trigger_event,
+                'receivable_date': planned_date,
+                'amount_method': 'fixed',
+                'fixed_amount': amount,
                 'billing_cycle': '',
                 'billing_direction': '',
                 'bill_generation_day': None,
@@ -564,13 +566,13 @@ class Command(BaseCommand):
 
     def _create_milestone_contract_chain(self, contract, project, version, suffix):
         stages = [
-            ('01', '\u9879\u76ee\u542f\u52a8\u6b3e', d('90000.00'), 'activation', date(2026, 3, 15), '2026-03', d('90000.00')),
-            ('02', '\u4ea4\u4ed8\u9a8c\u6536\u6b3e', d('150000.00'), 'acceptance', date(2026, 7, 20), '2026-07', d('60000.00')),
-            ('03', '\u8d28\u4fdd\u5c3e\u6b3e', d('60000.00'), 'delivery', date(2026, 11, 20), None, d('0')),
+            ('01', '\u9879\u76ee\u542f\u52a8\u6b3e', d('90000.00'), date(2026, 3, 15), '2026-03', d('90000.00')),
+            ('02', '\u4ea4\u4ed8\u9a8c\u6536\u6b3e', d('150000.00'), date(2026, 7, 20), '2026-07', d('60000.00')),
+            ('03', '\u8d28\u4fdd\u5c3e\u6b3e', d('60000.00'), date(2026, 11, 20), None, d('0')),
         ]
-        for stage_suffix, charge_item, amount, trigger_event, planned_date, period, receipt_amount in stages:
+        for stage_suffix, charge_item, amount, planned_date, period, receipt_amount in stages:
             contract_line, rule = self._create_stage_line_and_rule(
-                contract, project, version, suffix, stage_suffix, charge_item, amount, trigger_event, planned_date
+                contract, project, version, suffix, stage_suffix, charge_item, amount, planned_date
             )
             if period:
                 self._create_receivable_chain(
@@ -599,7 +601,6 @@ class Command(BaseCommand):
             '01',
             '\u5efa\u8bbe\u5f00\u901a\u4e00\u6b21\u6027\u8d39\u7528',
             d('180000.00'),
-            'activation',
             date(2026, 3, 10),
         )
         self._create_receivable_chain(
@@ -607,7 +608,7 @@ class Command(BaseCommand):
         )
         recurring_line, _ = RevenueContractLine.objects.update_or_create(
             contract=contract,
-            order_id=f'{PREFIX}-RECUR-{suffix}-02',
+            charge_item='园区运维服务月费',
             defaults={
                 'contract_version': version,
                 'project': project,
@@ -626,7 +627,6 @@ class Command(BaseCommand):
             defaults={
                 'contract_version': version,
                 'rule_type': 'recurring',
-                'trigger_event': '',
                 'billing_cycle': 'month',
                 'billing_direction': 'postpay',
                 'bill_generation_day': 25,
@@ -652,4 +652,3 @@ class Command(BaseCommand):
                 'error_message': '',
             },
         )
-

@@ -2,9 +2,11 @@ from calendar import monthrange
 from datetime import date, timedelta
 from decimal import Decimal
 
+from .revenue_generation import calculate_receivable_batches
+
 
 ZERO = Decimal('0')
-FILTER_KEYS = frozenset({'all', 'attention', 'overdue', 'next_30_days', 'next_90_days', 'pending_trigger'})
+FILTER_KEYS = frozenset({'all', 'attention', 'overdue', 'next_30_days', 'next_90_days', 'pending_date'})
 
 
 def _amount(value):
@@ -49,14 +51,6 @@ def _rounded_amount(line, rule, active_start=None, active_end=None, period_start
     return amount.quantize(quantum)
 
 
-def _version_date(version):
-    return getattr(version, 'planned_date', None) if version else None
-
-
-def _version_amount(version):
-    return _amount(getattr(version, 'planned_amount', ZERO)) if version else ZERO
-
-
 def _event_identity(event):
     event_key = event.get('event_key')
     if event_key:
@@ -68,34 +62,15 @@ def _event_identity(event):
     return ('object', id(event))
 
 
-def _charge_item(contract_line, plan=None):
+def _charge_item(contract_line):
     value = getattr(contract_line, 'charge_item', None)
     if value not in (None, ''):
         return value
-    return getattr(plan, 'charge_item', '') if plan else ''
+    return ''
 
 
-def _track_context(track):
-    original_version = track.get('original_version')
-    current_version = track.get('current_version')
-    return {
-        'plan': track.get('plan'),
-        'plan_url': track.get('plan_url') or '',
-        'original_version': original_version,
-        'original_version_url': track.get('original_version_url') or '',
-        'original_plan_date': _version_date(original_version),
-        'original_plan_amount': _amount(track.get('original_amount', _version_amount(original_version))),
-        'current_version': current_version,
-        'current_version_url': track.get('current_version_url') or '',
-        'current_plan_date': _version_date(current_version),
-        'current_plan_amount': _amount(track.get('current_amount', _version_amount(current_version))),
-    }
-
-
-def _formed_node(event, track=None):
-    track = track or {}
-    context = _track_context(track)
-    contract_line = event.get('contract_line') or track.get('contract_line')
+def _formed_node(event):
+    contract_line = event.get('contract_line')
     receivable_amount = _amount(event.get('net_amount'))
     invoiced_amount = _amount(event.get('mapped_amount'))
     received_amount = _amount(event.get('receipted_amount'))
@@ -109,10 +84,9 @@ def _formed_node(event, track=None):
         'date_certainty': 'actual',
         'timeline_date': due_date or actual_receivable_date,
         'contract_line': contract_line,
-        'contract_line_url': event.get('contract_line_url') or track.get('contract_line_url') or '',
-        'charge_item': _charge_item(contract_line, context['plan']),
-        'billing_rule': event.get('billing_rule') or track.get('billing_rule'),
-        **context,
+        'contract_line_url': event.get('contract_line_url') or '',
+        'charge_item': _charge_item(contract_line),
+        'billing_rule': event.get('billing_rule'),
         'actual_receivable_date': actual_receivable_date,
         'due_date': due_date,
         'receivable_amount': receivable_amount,
@@ -127,65 +101,6 @@ def _formed_node(event, track=None):
     }
 
 
-def _planned_node(track):
-    plan = track.get('plan')
-    if getattr(plan, 'status', '') in {'closed', 'canceled'}:
-        return None
-    current_version = track.get('current_version')
-    if not current_version:
-        return None
-    amount = _amount(track.get('current_amount', _version_amount(current_version)))
-    if amount <= ZERO:
-        return None
-
-    planned_date = _version_date(current_version)
-    due_date = track.get('effective_due_date') or planned_date
-    trigger_type = getattr(current_version, 'trigger_type', '')
-    if due_date is None:
-        date_certainty = 'pending_trigger'
-    elif trigger_type == 'estimated_date':
-        date_certainty = 'estimated'
-    else:
-        date_certainty = 'fixed'
-
-    context = _track_context(track)
-    contract_line = track.get('contract_line')
-    return {
-        'node_key': f'receivable-plan:{getattr(plan, "pk", getattr(plan, "plan_code", id(plan)))}',
-        'kind': 'planned',
-        'kind_label': '当前计划',
-        'date_certainty': date_certainty,
-        'timeline_date': due_date,
-        'contract_line': contract_line,
-        'contract_line_url': track.get('contract_line_url') or '',
-        'charge_item': _charge_item(contract_line, plan),
-        'billing_rule': track.get('billing_rule'),
-        **context,
-        'actual_receivable_date': track.get('actual_receivable_date'),
-        'due_date': due_date,
-        'receivable_amount': ZERO,
-        'invoiced_amount': ZERO,
-        'received_amount': ZERO,
-        'unreceived_amount': ZERO,
-        'status': track.get('status') or 'planned',
-        'status_label': track.get('status_label') or '计划中',
-        'risk_level': track.get('risk_level') or 'muted',
-        'event_key': '',
-        'event_dom_id': '',
-    }
-
-
-def _rule_id_from_trigger(record):
-    direct_id = _value(record, 'billing_rule_id')
-    if direct_id is not None:
-        return direct_id
-    direct_rule = _value(record, 'billing_rule')
-    if direct_rule is not None:
-        return _identity(direct_rule)
-    plan = _value(record, 'plan')
-    return _value(plan, 'billing_rule_id', _identity(_value(plan, 'billing_rule'))) if plan else None
-
-
 def _rule_projection_node(
     line,
     rule,
@@ -196,17 +111,18 @@ def _rule_projection_node(
     date_certainty='fixed',
     status='planned',
     risk_level='muted',
-    trigger_record=None,
-    actual_trigger_date=None,
 ):
     rule_id = _identity(rule)
     line_id = _identity(line)
     status_label = {
         'planned': '待形成',
-        'awaiting_trigger': '待业务事件触发',
-        'ambiguous_trigger': '触发日期待核对',
-        'trigger_outside_validity': '触发日期超出合同项有效期',
-        'invalid_trigger_offset': '触发偏移天数无效',
+        'missing_receivable_date': '待补日期',
+        'receivable_outside_validity': '应收日期超出有效期',
+        'invalid_stage_amount': '阶段金额待补充',
+        'not_due': '未到出账日期',
+        'stage_cap_exceeded': '阶段额度超限',
+        'invalid_stage_batch': '存在未解决的阶段错误',
+        'invalid_stage_fields': '阶段字段配置有误',
     }.get(status, status)
     return {
         'node_key': f'billing-rule:{rule_id}:{billing_period}',
@@ -232,17 +148,6 @@ def _rule_projection_node(
         'current_plan_date': timeline_date,
         'current_plan_amount': amount,
         'actual_receivable_date': None,
-        'actual_trigger_date': actual_trigger_date,
-        'trigger_url': (
-            _value(trigger_record, 'url', '')
-            or (
-                _value(trigger_record, 'get_absolute_url', lambda: '')()
-                if callable(_value(trigger_record, 'get_absolute_url'))
-                else ''
-            )
-        )
-        if trigger_record
-        else '',
         'due_date': timeline_date,
         'receivable_amount': ZERO,
         'invoiced_amount': ZERO,
@@ -253,7 +158,6 @@ def _rule_projection_node(
         'risk_level': risk_level,
         'event_key': '',
         'event_dom_id': '',
-        'trigger_record': trigger_record,
         'contract_line_id': line_id,
     }
 
@@ -265,14 +169,12 @@ def build_rule_projection_nodes(
     *,
     today=None,
     projection_end=None,
-    trigger_records=(),
 ):
     """Project effective billing rules without requiring receivable plans.
 
     Confirmed recurring facts suppress the same ``(rule, billing_period)``
     projection.  For stage rules any confirmed fact for the rule wins over a
-    projection.  Multiple distinct confirmed trigger dates are deliberately
-    represented as one undated warning instead of choosing an arbitrary date.
+    projection. Stage dates and amounts come from the generation decision engine.
     A recurring node's timeline date is its configured bill-generation date;
     the active period end remains an amount-calculation boundary, not the node date.
     """
@@ -282,6 +184,8 @@ def build_rule_projection_nodes(
         return []
     lines_by_id = {_identity(line): line for line in contract_lines}
     confirmed_periods = set()
+    confirmed_cycle_keys = set()
+    confirmed_service_periods = set()
     formed_stage_rules = set()
     for event in event_rows:
         if not _value(event, 'is_confirmed', False):
@@ -290,6 +194,14 @@ def build_rule_projection_nodes(
         rule_id = _value(event, 'billing_rule_id', _identity(event_rule))
         if rule_id is None:
             continue
+        event_line = _value(event, 'line')
+        cycle_key = _value(event_line, 'idempotent_key')
+        if cycle_key:
+            confirmed_cycle_keys.add(cycle_key)
+        else:
+            service_period = _value(event_line, 'canonical_period') or _value(event, 'billing_period')
+            if service_period:
+                confirmed_service_periods.add((str(rule_id), str(service_period)))
         period = _value(event, 'billing_period')
         if period:
             confirmed_periods.add((str(rule_id), str(period)))
@@ -309,6 +221,21 @@ def build_rule_projection_nodes(
             continue
         rule_type = _value(rule, 'rule_type')
         if rule_type == 'recurring':
+            if _value(rule, 'billing_cycle_mode', 'calendar') == 'anniversary':
+                batches = calculate_receivable_batches(
+                    [line], [rule], today=today, receivable_start=today, receivable_end=projection_end,
+                )
+                for batch in batches:
+                    # Several cycles can be billed in one month. Match their full
+                    # identity, using service periods only for older facts without keys.
+                    if (batch.idempotent_key in confirmed_cycle_keys
+                            or (str(rule_id), batch.billing_period) in confirmed_service_periods):
+                        continue
+                    nodes.append(_rule_projection_node(
+                        line, rule, billing_period=batch.billing_period,
+                        timeline_date=batch.receivable_date, amount=batch.amount,
+                    ))
+                continue
             interval = {'month': 1, 'quarter': 3, 'year': 12}.get(_value(rule, 'billing_cycle'), 1)
             period_start = date(line_start.year, line_start.month, 1)
             while period_start <= projection_end and (line_end is None or period_start <= line_end):
@@ -337,94 +264,42 @@ def build_rule_projection_nodes(
                 period_start = _add_months(period_start, interval)
             continue
 
-        if rule_type not in {'milestone', 'one_time'} or str(rule_id) in formed_stage_rules:
+    # All stage projections use the same date/amount decision engine as generation.
+    engineering_lines = list(contract_lines)
+    engineering_batches = calculate_receivable_batches(
+        engineering_lines, billing_rules,
+        existing_lines=[_value(event, 'line') for event in event_rows if _value(event, 'line')],
+        today=today, scan_end=projection_end,
+    )
+    for batch in engineering_batches:
+        if (batch.rule_type == 'recurring' or batch.skip_reason_code == 'already_exists'
+                or str(_identity(batch.rule)) in formed_stage_rules):
             continue
-        matching = [
-            record
-            for record in trigger_records
-            if str(_rule_id_from_trigger(record)) == str(rule_id)
-            and _value(record, 'trigger_event') == _value(rule, 'trigger_event')
-            and _value(record, 'status', 'confirmed') == 'confirmed'
-            and isinstance(_value(record, 'actual_trigger_date'), date)
-        ]
-        distinct_dates = sorted({_value(record, 'actual_trigger_date') for record in matching})
-        amount = _rounded_amount(line, rule)
-        pending_period = f'pending-{rule_id}'
-        if len(distinct_dates) != 1:
-            ambiguous = len(distinct_dates) > 1
-            nodes.append(
-                _rule_projection_node(
-                    line,
-                    rule,
-                    billing_period=pending_period,
-                    timeline_date=None,
-                    amount=amount,
-                    date_certainty='pending_trigger',
-                    status='ambiguous_trigger' if ambiguous else 'awaiting_trigger',
-                    risk_level='warning' if ambiguous else 'muted',
-                )
-            )
+        if batch.receivable_date and batch.receivable_date > projection_end:
             continue
-        trigger_date = distinct_dates[0]
-        if trigger_date < line_start or (line_end and trigger_date > line_end):
-            nodes.append(
-                _rule_projection_node(
-                    line,
-                    rule,
-                    billing_period=pending_period,
-                    timeline_date=None,
-                    amount=amount,
-                    date_certainty='pending_trigger',
-                    status='trigger_outside_validity',
-                    risk_level='warning',
-                )
-            )
-            continue
-        offset = _value(rule, 'trigger_offset_days', 0)
-        if not isinstance(offset, int) or offset < 0:
-            nodes.append(
-                _rule_projection_node(
-                    line,
-                    rule,
-                    billing_period=pending_period,
-                    timeline_date=None,
-                    amount=amount,
-                    date_certainty='pending_trigger',
-                    status='invalid_trigger_offset',
-                    risk_level='warning',
-                )
-            )
-            continue
-        receivable_date = trigger_date + timedelta(days=offset)
-        if receivable_date <= projection_end:
-            record = next(record for record in matching if _value(record, 'actual_trigger_date') == trigger_date)
-            nodes.append(
-                _rule_projection_node(
-                    line,
-                    rule,
-                    billing_period=f'{receivable_date:%Y-%m}',
-                    timeline_date=receivable_date,
-                    amount=amount,
-                    status='missing_receivable' if receivable_date < today else 'planned',
-                    risk_level='danger' if receivable_date < today else 'muted',
-                    trigger_record=record,
-                    actual_trigger_date=trigger_date,
-                )
-            )
-
-    nodes.sort(key=_sort_key)
+        node = _rule_projection_node(
+            batch.contract_line, batch.rule, billing_period=batch.billing_period,
+            timeline_date=batch.receivable_date, amount=batch.amount,
+            date_certainty='pending_date' if batch.receivable_date is None else (
+                'estimated' if batch.schedule_state == 'estimated' else 'fixed'),
+            status=batch.skip_reason_code or 'planned',
+            risk_level='warning' if batch.skip_reason_code in (
+                'stage_cap_exceeded', 'negative_stage_delta', 'invalid_stage_batch') else 'muted',
+        )
+        node['node_key'] = batch.idempotent_key
+        nodes.append(node)
     return nodes
 
 
 def _matches_filter(node, filter_key, today):
     if filter_key == 'all':
         return True
-    if filter_key == 'pending_trigger':
-        return node['date_certainty'] == 'pending_trigger'
+    if filter_key == 'pending_date':
+        return node['date_certainty'] == 'pending_date'
     if filter_key == 'attention':
         return (
             _matches_filter(node, 'overdue', today)
-            or _matches_filter(node, 'pending_trigger', today)
+            or _matches_filter(node, 'pending_date', today)
             or _matches_filter(node, 'next_30_days', today)
         )
 
@@ -450,61 +325,29 @@ def _sort_key(node):
 
 def build_revenue_timeline(
     event_rows,
-    plan_tracks,
     *,
     today=None,
     filter_key='all',
     contract_lines=(),
     billing_rules=(),
-    trigger_records=(),
     projection_end=None,
 ):
-    """Project receivable events and unrealized plans into one chronological view.
+    """Project receivable facts and billing rules into one chronological view.
 
-    Confirmed events are the source of truth once a receivable has formed. A plan
-    that already contains confirmed events is therefore not emitted as a second node. Plans
-    without a real date remain undated pending-trigger nodes.
+    Formed receivables suppress the corresponding rule forecast.
     """
     if filter_key not in FILTER_KEYS:
         raise ValueError(f'Unsupported timeline filter: {filter_key}')
     today = today or date.today()
     event_rows = list(event_rows)
-    tracks = list((plan_tracks or {}).get('tracks', ()))
-
-    tracks_by_event = {}
-    for track in tracks:
-        for event in track.get('events', ()):
-            tracks_by_event.setdefault(_event_identity(event), track)
-
-    nodes = []
-    for event in event_rows:
-        if not event.get('is_confirmed'):
-            continue
-        nodes.append(_formed_node(event, tracks_by_event.get(_event_identity(event))))
-
-    for track in tracks:
-        if any(event.get('is_confirmed') for event in track.get('events', ())):
-            continue
-        node = _planned_node(track)
-        if node:
-            nodes.append(node)
-
+    nodes = [_formed_node(event) for event in event_rows if event.get('is_confirmed')]
     rule_nodes = build_rule_projection_nodes(
         contract_lines,
         billing_rules,
         event_rows,
         today=today,
         projection_end=projection_end,
-        trigger_records=trigger_records,
     )
-    rule_keys = {(str(_identity(node.get('billing_rule'))), node.get('timeline_date')) for node in rule_nodes}
-    nodes = [
-        node
-        for node in nodes
-        if node['kind'] == 'formed'
-        or node.get('plan') is None
-        or (str(_identity(node.get('billing_rule'))), node.get('timeline_date')) not in rule_keys
-    ]
     nodes.extend(rule_nodes)
     nodes.sort(key=_sort_key)
     filtered_nodes = [node for node in nodes if _matches_filter(node, filter_key, today)]
@@ -530,7 +373,7 @@ def build_revenue_timeline(
             'node_count': len(nodes),
             'formed_count': sum(1 for node in nodes if node['kind'] == 'formed'),
             'planned_count': sum(1 for node in nodes if node['kind'] == 'planned'),
-            'pending_trigger_count': counts['pending_trigger'],
+            'pending_date_count': counts['pending_date'],
             'risk_count': sum(1 for node in nodes if node['risk_level'] in {'warning', 'danger'}),
             'receivable_amount': sum((node['receivable_amount'] for node in nodes), ZERO),
             'invoiced_amount': sum((node['invoiced_amount'] for node in nodes), ZERO),

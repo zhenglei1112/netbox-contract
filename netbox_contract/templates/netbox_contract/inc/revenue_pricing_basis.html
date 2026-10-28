@@ -1,0 +1,7 @@
+{% if row.calculation_basis.receivable_date %}
+<div class="small text-body-secondary mt-1">应收日期 {{ row.calculation_basis.receivable_date }} · 本次金额 {{ row.calculation_basis.amount }}</div>
+{% elif row.calculation_basis.amount_method %}
+<div class="small text-body-secondary mt-1">
+  基数 {{ row.calculation_basis.base_amount }} · 此前应收 {{ row.calculation_basis.previous_receivable }} · 目标金额 {{ row.calculation_basis.target_amount }}
+</div>
+{% endif %}

@@ -1,0 +1,104 @@
+{% load humanize %}
+<form method="post" id="generation-calendar-form">
+  {% csrf_token %}
+  <input type="hidden" name="month" value="{{ selection.month|default:selection.start.month }}">
+  <input type="hidden" name="quarter" value="{{ selection.quarter|default:1 }}">
+  <input type="hidden" name="preview_token" value="{{ preview_token }}">
+  {% if calendar_error %}<div class="alert alert-warning" role="alert">{{ calendar_error }}</div>{% endif %}
+  <div class="card mb-3">
+    <div class="card-body">
+      <div class="generation-toolbar">
+        <div class="generation-controls">
+          <div>
+            <label for="generation-range" class="form-label">选择范围</label>
+            <select id="generation-range" name="range_type" class="form-select form-select-sm no-ts" data-calendar-change>
+              <option value="month"{% if selection.range_type == 'month' %} selected{% endif %}>按月</option>
+              <option value="quarter"{% if selection.range_type == 'quarter' %} selected{% endif %}>按季度</option>
+              <option value="year"{% if selection.range_type == 'year' %} selected{% endif %}>按年</option>
+            </select>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-calendar-year="{{ previous_year }}" aria-label="上一年"{% if selection.year <= 1900 %} disabled{% endif %}>‹</button>
+          <div>
+            <label for="generation-year" class="form-label">年份</label>
+            <input id="generation-year" name="year" type="number" min="1900" max="9998" value="{{ selection.year }}" class="form-control form-control-sm" data-calendar-change required>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-calendar-year="{{ next_year }}" aria-label="下一年"{% if selection.year >= 9998 %} disabled{% endif %}>›</button>
+        </div>
+        <div class="d-flex flex-wrap gap-3 small" aria-label="日历图例">
+          <span class="text-success">● 已生成</span><span class="text-primary">● 可生成</span>
+          <span class="text-warning-emphasis">● 未生成</span><span class="text-body-secondary">○ 无应收</span>
+        </div>
+      </div>
+      <p class="generation-hint small text-body-secondary">点击月份选择范围。按季度自动选择三个月，按年选择全年；未来未到期的应收仅展示，不提前生成。</p>
+      <div class="generation-months">
+        {% for month in calendar.months %}
+          <a href="{{ month.url }}" class="generation-month{% if month.selected %} is-selected{% endif %}" data-calendar-month="{{ month.month }}" aria-label="{{ selection.year }}年{{ month.month }}月{% if month.selected %}，已选中{% endif %}"{% if month.selected %} aria-current="true"{% endif %}>
+            <div class="generation-month-heading">
+              <span class="fw-bold">{{ month.month }} 月</span>
+              <span class="generation-check" aria-hidden="true">{% if month.selected %}✓{% else %}○{% endif %}</span>
+            </div>
+            {% if month.generated_count or month.ready_count or month.pending_count %}
+              <div class="generation-stat text-success"><span>已生成 {{ month.generated_count }} 条</span><strong>{{ month.generated_amount|floatformat:2|intcomma }}</strong></div>
+              {% if month.generated_count %}<div class="small text-body-secondary mb-1">草稿 {{ month.draft_count }} · 已确认 {{ month.confirmed_count }}</div>{% endif %}
+              <div class="generation-stat text-primary"><span>可生成 {{ month.ready_count }} 条</span><strong>{{ month.ready_amount|floatformat:2|intcomma }}</strong></div>
+              <div class="generation-stat text-warning-emphasis"><span>未生成 {{ month.pending_count }} 条</span><strong>{{ month.pending_amount|floatformat:2|intcomma }}</strong></div>
+              {% if month.unknown_count %}<div class="small text-body-secondary">{{ month.unknown_count }} 条金额待确定</div>{% endif %}
+            {% else %}
+              <div class="small text-body-secondary">无应收</div>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="card mb-3">
+    <div class="card-header d-flex flex-wrap justify-content-between gap-2">
+      <h2 class="h5 mb-0">范围预览 · {{ selection.start|date:"Y年n月" }}{% if selection.range_type != 'month' %} — {{ selection.end|date:"Y年n月" }}{% endif %}</h2>
+      <span class="small text-body-secondary">按出账日期归属 · 金额单位：元</span>
+    </div>
+    <div class="card-body">
+      <div class="generation-summaries">
+        <div class="generation-summary"><span class="text-body-secondary">已生成 {{ preview.generated_count }} 条</span><strong class="text-success">{{ preview.generated_amount|floatformat:2|intcomma }}</strong></div>
+        <div class="generation-summary"><span class="text-body-secondary">可生成 {{ preview.ready_count }} 条</span><strong class="text-primary">{{ preview.ready_amount|floatformat:2|intcomma }}</strong></div>
+        <div class="generation-summary"><span class="text-body-secondary">未生成 {{ preview.pending_count }} 条</span><strong class="text-warning-emphasis">{{ preview.pending_amount|floatformat:2|intcomma }}</strong></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-hover align-middle">
+          <thead><tr><th>状态</th><th>合同项 / 规则</th><th>服务周期</th><th>出账日</th><th>到期日</th><th class="text-end">金额</th><th>说明 / 账单</th></tr></thead>
+          <tbody>
+            {% for row in preview.rows %}
+              <tr>
+                <td><span class="badge {% if row.calendar_state == 'generated' %}text-bg-success{% elif row.will_create %}text-bg-primary{% else %}text-bg-warning{% endif %}">{{ row.status_label }}</span>{% if row.calendar_state == 'generated' %}<div class="small text-body-secondary mt-1">{% if row.confirm_status == 'confirmed' %}已确认{% else %}草稿{% endif %}</div>{% endif %}</td>
+                <td>{{ row.contract_line }}<div class="small text-body-secondary">{{ row.rule|default:"手工应收" }}</div></td>
+                <td class="text-nowrap">{{ row.period_start|date:"Y-m-d"|default:"—" }}<br>{{ row.period_end|date:"Y-m-d"|default:"—" }}</td>
+                <td class="text-nowrap">{{ row.receivable_date|date:"Y-m-d" }}</td><td class="text-nowrap">{{ row.due_date|date:"Y-m-d" }}</td>
+                <td class="text-end text-nowrap">{% if row.amount != None %}{{ row.amount|floatformat:2|intcomma }}{% else %}待确定{% endif %}</td>
+                <td>{% if row.bill %}<a href="{{ row.bill.get_absolute_url }}">{{ row.bill.bill_code }}</a>{% else %}{{ row.reason }}{% endif %}{% include 'netbox_contract/inc/revenue_pricing_basis.html' %}</td>
+              </tr>
+            {% empty %}<tr><td colspan="7" class="text-center text-body-secondary py-4">此范围内无应收。</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap align-items-end justify-content-between gap-3">
+      <div class="generation-status">
+        <label class="form-label" for="generation-status">生成状态 <span class="text-danger">*</span></label>
+        <select class="form-select form-select-sm no-ts" name="confirm_status" id="generation-status" data-calendar-change>
+          <option value="draft"{% if selection.confirm_status == 'draft' %} selected{% endif %}>草稿</option>
+          <option value="confirmed"{% if selection.confirm_status == 'confirmed' %} selected{% endif %}>已确认</option>
+        </select>
+      </div>
+      <div class="text-end">
+        {% if not can_generate %}<div class="small text-danger mb-2">没有生成应收所需的新增权限。</div>{% endif %}
+        <button type="submit" formmethod="get" class="btn btn-sm btn-outline-secondary" data-calendar-refresh>刷新预览</button>
+        <button type="submit" name="confirm" value="1" class="btn btn-sm btn-primary" data-calendar-confirm{% if not preview.create_count or not can_generate %} disabled{% endif %}>确认生成 {{ preview.create_count }} 条</button>
+      </div>
+    </div>
+  </div>
+  <details class="card">
+    <summary class="card-header">待补日期 · {{ calendar.undated|length }} 项（不参与本次生成）</summary>
+    <div class="card-body">
+      {% for row in calendar.undated %}<div class="d-flex flex-wrap justify-content-between gap-2 border-bottom py-2"><span>{{ row.contract_line }} · {{ row.rule }}</span><span>{{ row.reason }} · {% if row.amount != None %}{{ row.amount|floatformat:2|intcomma }} 元{% else %}金额待确定{% endif %}</span></div>{% empty %}<p class="text-body-secondary mb-0">无待补日期的事项。</p>{% endfor %}
+    </div>
+  </details>
+</form>

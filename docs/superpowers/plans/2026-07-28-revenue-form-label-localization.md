@@ -35,7 +35,6 @@ def test_revenue_forms_localize_remaining_english_labels():
     form_source = (PACKAGE_ROOT / 'forms.py').read_text(encoding='utf-8-sig')
 
     for field_name, label in {
-        'trigger_offset_days': '触发后天数',
         'billing_rule': '计费规则',
         'receivable_plan': '应收计划',
         'receivable_date': '应收日期',
@@ -76,8 +75,6 @@ Add this class before `RevenueModelValidationTestCase`:
 ```python
 class RevenueFormLabelLocalizationTestCase(SimpleTestCase):
     expected_business_labels = {
-        (RevenueBillingRule, 'trigger_offset_days'): '触发后天数',
-        (RevenueTriggerRecord, 'billing_rule'): '计费规则',
         (RevenueReceivableLine, 'receivable_plan'): '应收计划',
         (RevenueReceivableLine, 'receivable_date'): '应收日期',
         (RevenueReceivableLine, 'due_date'): '到期日期',
@@ -144,8 +141,6 @@ RevenueBillingRule: {
     'contract_line': '合同项',
     'contract_version': '合同版本',
     'rule_type': '计费方式',
-    'trigger_event': '触发节点',
-    'trigger_offset_days': '触发后天数',
     'billing_cycle': '计费周期',
     'billing_direction': '计费方向',
     'bill_generation_day': '账单生成日',
@@ -157,17 +152,6 @@ RevenueBillingRule: {
 ```
 
 ```python
-RevenueTriggerRecord: {
-    'plan': '应收计划',
-    'billing_rule': '计费规则',
-    'plan_version': '计划版本',
-    'trigger_event': '触发节点',
-    'actual_trigger_date': '实际触发日期',
-    'status': '状态',
-    'source_system': '来源系统',
-    'external_id': '外部系统ID',
-    'notes': '说明',
-},
 ```
 
 ```python
@@ -181,7 +165,7 @@ RevenueReceivableLine: {
     'receivable_date': '应收日期',
     'due_date': '到期日期',
     'amount': '原始金额',
-    'adjusted_amount': '修正金额',
+    'sla_deduction': 'SLA扣款',
     'net_amount': '应收净额',
     'risk_status': '风险状态',
     'idempotent_key': '幂等键',
@@ -378,8 +362,6 @@ Check add pages for models currently without records:
 ```text
 /plugins/contracts/revenue/receivable-plans/add/
 /plugins/contracts/revenue/receivable-plan-versions/add/
-/plugins/contracts/revenue/trigger-records/add/
-/plugins/contracts/revenue/adjustment-records/add/
 ```
 
 Expected on every page: normal rendering, no raw `Custom field data`, “标签” followed by “变更说明”, and none of the seven approved business labels remains in English.
