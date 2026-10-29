@@ -56,7 +56,7 @@
             {% for group in panel.rule_groups %}
               <div class="card-header d-flex justify-content-between align-items-center py-2">
                 <a class="fw-bold small" href="{{ group.contract_line.get_absolute_url }}">{{ group.contract_line.charge_item }}</a>
-                <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}">
+                <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}">
                   <i class="mdi mdi-plus" aria-hidden="true"></i> 添加计费规则
                 </a>
               </div>

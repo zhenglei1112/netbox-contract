@@ -270,7 +270,7 @@
           <div class="card h-100">
             <div class="card-header d-flex justify-content-between align-items-center">
               <h5 class="card-title mb-0">合同版本 ({{ ws.versions|length }})</h5>
-              <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontractversion_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
+              <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontractversion_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
                 <i class="mdi mdi-plus-thick"></i> 新增版本
               </a>
             </div>
@@ -330,7 +330,7 @@
           <div class="card h-100">
             <div class="card-header d-flex justify-content-between align-items-center">
               <h5 class="card-title mb-0">关联项目 ({{ ws.projects|length }})</h5>
-              <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontractproject_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
+              <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontractproject_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
                 <i class="mdi mdi-plus-thick"></i> 关联项目
               </a>
             </div>
@@ -366,7 +366,7 @@
       <div class="card mb-3">
         <div class="card-header d-flex justify-content-between align-items-center">
           <h5 class="card-title mb-0">下达订单 / 开工单 ({{ ws.orders|length }})</h5>
-          <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenueorder_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
+          <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenueorder_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
             <i class="mdi mdi-plus-thick"></i> 下达订单/开工单
           </a>
         </div>
@@ -426,7 +426,7 @@
 
       <div class="d-flex justify-content-between align-items-center mb-2">
         <h5 class="revenue-section-title mb-0">按合同项组织 ({{ ws.contract_line_groups|length }})</h5>
-        <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontractline_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
+        <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontractline_add' %}?contract={{ object.pk }}&return_url={{ request.path }}%23contract-structure">
           <i class="mdi mdi-plus-thick"></i> 新增合同项
         </a>
       </div>
@@ -467,7 +467,7 @@
                 <td>{{ group.segments|length }}</td>
                 <td>{{ group.receivable_total }}</td>
                 <td class="text-end text-nowrap noprint">
-                  <a class="btn btn-sm btn-primary me-1" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure" title="添加计费规则">
+                  <a class="btn btn-sm btn-ghost-primary me-1" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure" title="添加计费规则">
                     <i class="mdi mdi-plus" aria-hidden="true"></i>
                   </a>
                   <span class="btn-group dropdown">
@@ -492,7 +492,7 @@
                   <div class="card border">
                     <div class="card-header d-flex justify-content-between align-items-center py-2">
                       <span class="fw-bold small">【{{ group.contract_line.charge_item }}】的计费规则明细</span>
-                      <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure">
+                      <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure">
                         <i class="mdi mdi-plus-thick"></i> 为该项添加计费规则
                       </a>
                     </div>
@@ -514,7 +514,7 @@
           <div>
             <h6 class="card-title mb-0">应收批次与出账预测 ({{ ws.forecast_batches|length }})</h6>
           </div>
-          <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
+          <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
             <i class="mdi mdi-calculator"></i> 出账预览与生成
           </a>
         </div>
@@ -602,7 +602,7 @@
               {% for value,label in detail.risks %}<option value="{{ value }}"{% if detail.values.event_risk == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
             {% if detail.active_count %}<a class="btn btn-sm btn-outline-secondary" href="{{ request.path }}#contract-chain" title="清除筛选" aria-label="清除筛选"><i class="mdi mdi-filter-remove-outline" aria-hidden="true"></i></a>{% endif %}
-            <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_event_export' pk=object.pk %}{% if detail.query_string %}?{{ detail.query_string }}{% endif %}"><i class="mdi mdi-download" aria-hidden="true"></i> 导出</a>
+            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_event_export' pk=object.pk %}{% if detail.query_string %}?{{ detail.query_string }}{% endif %}"><i class="mdi mdi-download" aria-hidden="true"></i> 导出</a>
           </form>
         </div>
         <div class="rev-event-filter-summary mb-2">
@@ -649,10 +649,10 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按应收账单组织 ({{ ws.receivable_bill_groups|length }})</h5>
           <div class="d-flex gap-2">
-            <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
+            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
               <i class="mdi mdi-calculator"></i> 批量生成
             </a>
-            <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable">
+            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable">
               <i class="mdi mdi-plus-thick"></i> 新增账单
             </a>
           </div>
@@ -731,10 +731,10 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按发票组织 ({{ ws.invoice_groups|length }})</h5>
           <div class="d-flex gap-2">
-            {% if perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
+            {% if perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
               <i class="mdi mdi-link-variant"></i> 关联已有发票
             </a>{% endif %}
-            {% if perms.netbox_contract.add_revenueinvoice and perms.netbox_contract.add_revenueinvoiceline and perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
+            {% if perms.netbox_contract.add_revenueinvoice and perms.netbox_contract.add_revenueinvoiceline and perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
               <i class="mdi mdi-plus-thick"></i> 新建并关联发票
             </a>{% endif %}
           </div>
@@ -792,10 +792,10 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按回款流水组织 ({{ ws.receipt_groups|length }})</h5>
           <div class="d-flex gap-2">
-            {% if perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
+            {% if perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
               <i class="mdi mdi-cash-refund"></i> 分配已有回款
             </a>{% endif %}
-            {% if perms.netbox_contract.add_revenuereceipt and perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
+            {% if perms.netbox_contract.add_revenuereceipt and perms.netbox_contract.add_revenuereceiptallocation %}<a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-receipt">
               <i class="mdi mdi-plus-thick"></i> 登记并分配回款
             </a>{% endif %}
           </div>
