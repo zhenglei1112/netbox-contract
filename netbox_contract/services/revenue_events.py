@@ -9,6 +9,14 @@ def _sum(values):
     return sum(values, ZERO)
 
 
+def _document_links(documents, url_for):
+    """One link per document, even when several details cover one receivable."""
+    unique = {}
+    for document in documents:
+        unique.setdefault(getattr(document, 'pk', id(document)), {'document': document, 'url': url_for(document)})
+    return list(unique.values())
+
+
 def _collection_status(*, net_amount, mapped_amount, receipted_amount, overdue_amount):
     if mapped_amount > net_amount or receipted_amount > net_amount:
         return 'error', '金额异常', 'danger'
@@ -106,6 +114,10 @@ def build_revenue_event_rows(
                 )(),
                 'expected_pay_date': getattr(bill, 'expected_pay_date', None),
                 'coordination_notes': getattr(bill, 'coordination_notes', ''),
+                'invoice_links': _document_links(
+                    (mapping.invoice_line.invoice for mapping in active_mappings), url_for),
+                'receipt_links': _document_links(
+                    (allocation.receipt for allocation in line_allocations if allocation.status == 'active'), url_for),
                 'mappings': [
                     {
                         'mapping': mapping,

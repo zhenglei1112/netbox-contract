@@ -7,6 +7,8 @@ from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError
+from django.http import JsonResponse
+from django import forms as django_forms
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -100,6 +102,20 @@ class RevenueContractSettlementView(View):
         source_details = (
             list(visible(m.RevenueInvoiceLine, request.user).filter(invoice=source))
             if kind == 'invoice' and source else [])
+        for detail in source_details:
+            detail.settlement_available = detail.amount - total(detail.receivable_mappings, 'mapped_amount')
+        if request.method == 'GET' and request.GET.get('format') == 'source':
+            if not source:
+                return JsonResponse({'error': '请选择有查看权限的当前客户记录。'}, status=400)
+            used = (total(m.RevenueInvoiceMapping.objects.filter(invoice_line__invoice=source), 'mapped_amount')
+                    if kind == 'invoice' else total(source.allocations, 'allocated_amount'))
+            return JsonResponse({
+                'id': source.pk, 'label': str(source), 'url': source.get_absolute_url(),
+                'amount': f'{source.amount:.2f}', 'available': f'{source.amount - used:.2f}',
+                'details': [{'id': detail.pk, 'name': detail.item_name, 'number': detail.line_no,
+                             'amount': f'{detail.amount:.2f}', 'available': f'{detail.settlement_available:.2f}'}
+                            for detail in source_details],
+            })
         for line in selected:
             line.settlement_mapped = total(line.invoice_mappings, 'mapped_amount')
             line.settlement_received = total(line.receipt_allocations, 'allocated_amount')
@@ -135,6 +151,14 @@ class RevenueContractSettlementView(View):
                     'item_name': selected[0].contract_line.charge_item if len(selected) == 1 else contract.name,
                     'amount': initial_amount,
                 }])
+                detail_choices = [('', '选择发票明细')]
+                for index, detail_form in enumerate(details, 1):
+                    name = detail_form['item_name'].value() or '未命名明细'
+                    detail_choices.append((index, f'#{index} {name}'))
+                for row_form in [*rows.forms, rows.empty_form]:
+                    row_form.fields['new_line_no'].widget = django_forms.Select(
+                        choices=detail_choices, attrs={'class': 'form-select'})
+                rows.form_kwargs['new_detail_choices'] = detail_choices
 
         if data is not None:
             header_ok = header.is_valid()
@@ -190,6 +214,9 @@ class RevenueContractSettlementView(View):
             'has_targets': targets.exists(), 'source': source,
             'missing_invoice_details': kind == 'invoice' and source is not None and not source_details,
             'source_form_field': header['source'] if mode == 'existing' else None,
+            'single_target': selected[0] if len(selected) == 1 else None,
+            'sidebar_target': not selected,
+            'source_details': source_details,
         })
 
     def finish(self, request, contract, kind, result, return_url):

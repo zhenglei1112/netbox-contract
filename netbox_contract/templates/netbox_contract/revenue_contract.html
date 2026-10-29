@@ -614,7 +614,7 @@
         <div class="table-responsive">
           <table class="table table-hover rev-wide-table">
             <thead>
-              <tr><th>账期</th><th>项目</th><th>订单/开工单</th><th>合同项</th><th>应收账单</th><th>状态/风险</th><th class="text-end">应收</th><th class="text-end">开票</th><th class="text-end">回款</th><th class="text-end">未回</th><th>发票/回款明细</th></tr>
+              <tr><th>账期</th><th>项目</th><th>订单/开工单</th><th>合同项</th><th>应收账单</th><th>状态/风险</th><th class="text-end">应收</th><th class="text-end">开票</th><th class="text-end">回款</th><th class="text-end">未回</th><th>发票</th><th>回款</th><th class="text-end">操作</th></tr>
             </thead>
             <tbody>
               {% for row in detail.rows %}
@@ -630,21 +630,15 @@
                       {% if row.expected_pay_date %}<span class="revenue-subtle ms-1">预计: {{ row.expected_pay_date|date:"m-d" }}</span>{% endif %}
                     </div>
                   </td>
-                  <td>{% revenue_color_badge row.detail_status_label row.risk_level %}<div class="revenue-subtle">{{ row.detail_risk_label }}</div></td>
+                  <td>{% revenue_color_badge row.detail_status_label row.risk_level %}</td>
                   <td class="text-end">{{ row.net_amount }}</td>
                   <td class="text-end">{{ row.mapped_amount }}</td>
                   <td class="text-end">{{ row.receipted_amount }}</td>
                   <td class="text-end">{{ row.unreceived_amount }}</td>
-                  <td>
-                    <button type="button" class="btn btn-sm btn-outline-primary mb-1" data-bs-toggle="offcanvas" data-bs-target="#{{ row.event_dom_id }}" aria-controls="{{ row.event_dom_id }}">查看链路</button>
-                    <div class="d-flex flex-wrap gap-1 mb-1">{% include 'netbox_contract/inc/revenue_settlement_actions.html' %}</div>
-                    {% for mapping in row.mappings %}
-                      <div><a href="{{ mapping.invoice_url }}">{{ mapping.invoice }}</a> / &#26144;&#23556; {{ mapping.mapped_amount }} / &#22238;&#27454; {{ mapping.receipt_amount }}</div>
-                    {% empty %}<span class="text-muted">&#26410;&#20851;&#32852;&#21457;&#31080;</span>{% endfor %}
-                  </td>
+                  {% include 'netbox_contract/inc/revenue_event_settlement_cells.html' %}
                 </tr>
               {% empty %}
-                <tr><td colspan="11" class="text-center text-muted py-4">当前筛选条件下暂无应收明细</td></tr>
+                <tr><td colspan="13" class="text-center text-muted py-4">当前筛选条件下暂无应收明细</td></tr>
               {% endfor %}
             </tbody>
           </table>

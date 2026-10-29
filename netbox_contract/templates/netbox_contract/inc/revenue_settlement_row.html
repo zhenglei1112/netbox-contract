@@ -1,9 +1,9 @@
-<div class="border rounded p-3 mb-3" data-form-row>
-  <div class="d-flex justify-content-between mb-2"><strong>#{{ number }}</strong>
-    <label class="text-muted">{{ form.DELETE }} 删除此行</label></div>
-  {{ form.non_field_errors }}
-  <div class="row">{% for field in form %}{% if field.name != 'DELETE' %}
-    <div class="{% if field.name == 'receivable_line' %}col-12{% else %}col-md-6{% endif %} mb-2">
-      <label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
-    </div>{% endif %}{% endfor %}</div>
+<div class="settlement-form-row {% if detail_row %}settlement-detail-row{% endif %}" data-form-row>
+  <span class="settlement-row-number">{{ number }}</span>
+  {% if not detail_row and single_target %}<div hidden>{{ form.receivable_line }}</div>{% endif %}
+  {% for field in form %}{% if field.name != 'DELETE' %}{% if field.name != 'receivable_line' or not single_target or detail_row %}{% if field.name != 'receivable_line' or not sidebar_target or number != 1 %}
+  <div class="settlement-row-field {% if field.name == 'receivable_line' %}settlement-row-target{% endif %}"><label class="form-label" for="{{ field.id_for_label }}">{% if field.name == 'new_line_no' %}发票明细{% else %}{{ field.label }}{% endif %}</label>{{ field }}{{ field.errors }}</div>
+  {% endif %}{% endif %}{% endif %}{% endfor %}
+  <label class="settlement-delete" title="移除此行">{{ form.DELETE }}<i class="mdi mdi-close" aria-hidden="true"></i><span class="visually-hidden">删除此行</span></label>
+  {{ form.non_field_errors }}{% if single_target %}{{ form.receivable_line.errors }}{% endif %}
 </div>

@@ -237,6 +237,19 @@ with override_settings(TEMPLATES=templates, ALLOWED_HOSTS=['testserver'], ROOT_U
     assert m.RevenueInvoiceMapping.objects.get(receivable_line=extra_line).invoice_line.line_no == 2
     response = request_page(kind='invoice', query=f'source={saved.pk}&line={extra_line.pk}')
     assert response.status_code == 200 and '可用 30.00' in response.content.decode()
+    compact_html = response.content.decode()
+    assert 'settlement-layout' in compact_html and 'data-fixed-target=' in compact_html
+    assert '载入可用明细与余额' not in compact_html
+    assert '本次应收范围' not in compact_html and '使用此明细' in compact_html
+    response = request_page(kind='invoice', query=f'source={saved.pk}&line={extra_line.pk}&format=source')
+    import json
+    source_payload = json.loads(response.content)
+    assert source_payload['available'] == '30.00' and len(source_payload['details']) == 2
+    assert source_payload['details'][0]['name'] == '安装'
+    user.hidden = {'RevenueInvoice': [saved.pk]}
+    response = request_page(kind='invoice', query=f'source={saved.pk}&format=source')
+    assert response.status_code == 400
+    user.hidden = {}
 
     response = request_page(query='mode=new')
     token = unescape(re.search(r'name="operation_token" value="([^"]+)"', response.content.decode())[1])
@@ -246,6 +259,87 @@ with override_settings(TEMPLATES=templates, ALLOWED_HOSTS=['testserver'], ROOT_U
         response = request_page(query='mode=new', data=only_fields)
     assert response.status_code == 302 and 'source=' in response.url
     assert m.RevenueReceipt.objects.get(bank_flow_no='UI-REGISTER-ONLY').allocations.count() == 0
+
+    # Render the actual table cells, checking icons, active links, and disabled actions.
+    from django.template import Context, engines
+    from html.parser import HTMLParser
+    from netbox_contract.services.revenue_events import build_revenue_event_rows
+
+    class Cells(HTMLParser):
+        def __init__(self, html):
+            super().__init__()
+            self.elements, self.text = [], []
+            self.feed(html)
+
+        def handle_starttag(self, tag, attrs):
+            self.elements.append((tag, dict(attrs)))
+
+        def handle_data(self, data):
+            self.text.append(data)
+
+        def action(self, label):
+            return next((tag, attrs) for tag, attrs in self.elements
+                        if tag in ('a', 'button') and attrs.get('aria-label') == label)
+
+    row = build_revenue_event_rows([line1], list(line1.invoice_mappings.all()),
+        list(line1.receipt_allocations.all()), url_for=lambda obj: f'/{type(obj).__name__}/{obj.pk}/')[0]
+    assert len(row['receipt_links']) == 2  # FLOW-1 has both direct and invoice-attributed allocations.
+    permissions = {name: True for name in (
+        'change_revenuereceivablebill', 'add_revenueinvoicemapping', 'add_revenuereceiptallocation',
+        'view_revenuereceivableline', 'view_revenuereceivablebill')}
+    template = engines['django'].engine.get_template('netbox_contract/inc/revenue_event_settlement_cells.html')
+
+    def cells(current, perms=permissions):
+        with patch('django.urls.reverse', return_value='/operation/'):
+            return Cells(template.render(Context({'row': current, 'object': c1,
+                'request': factory.get('/test/?event_period=2020-01'),
+                'perms': {'netbox_contract': perms}})))
+
+    rendered = cells(row)
+    assert rendered.action('关联发票')[0] == 'a'
+    assert 'disabled' in rendered.action('关联回款不可用')[1]
+    assert rendered.action('修改账单')[0] == 'a'
+    assert rendered.action('查看链路')[0] == 'button'
+    labels = [attrs.get('aria-label') for tag, attrs in rendered.elements if tag == 'i']
+    assert '部分额度关联发票' in labels and '足额回款' in labels
+    assert len([attrs for tag, attrs in rendered.elements
+                if tag == 'a' and attrs.get('href', '').startswith('/RevenueReceipt/')]) == 2
+    for text in ('账单确认后', '已足额关联发票', '已收齐', '查看链路', '关联发票', '关联回款'):
+        assert text not in ''.join(rendered.text)
+    draft = {**row, 'bill': SimpleNamespace(pk=line1.bill.pk, confirm_status='draft')}
+    assert 'disabled' in cells(draft).action('关联发票不可用')[1]
+    assert cells(draft).action('修改账单')[0] == 'a'
+    canceled = {**row, 'bill': SimpleNamespace(pk=line1.bill.pk, confirm_status='canceled')}
+    assert 'disabled' in cells(canceled).action('修改账单不可用')[1]
+    assert 'disabled' in cells(row, {}).action('关联发票不可用')[1]
+    full_invoice = {**row, 'mapped_amount': row['net_amount'], 'uninvoiced_amount': D('0'),
+                    'receipted_amount': D('50'), 'unreceived_amount': D('50')}
+    rendered = cells(full_invoice)
+    assert 'disabled' in rendered.action('关联发票不可用')[1]
+    assert rendered.action('关联回款')[0] == 'a'
+    labels = [attrs.get('aria-label') for tag, attrs in rendered.elements if tag == 'i']
+    assert '足额关联发票' in labels and '部分回款' in labels
+    print('PASS: separate document links, deduplication, status icons and draft/full/canceled/permission action states')
+    if '--preview' in __import__('sys').argv:
+        preview_dir = bootstrap.parent.parent / 'artifacts/settlement-preview'
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        css = (bootstrap.parent.parent / 'netbox_contract/static/netbox_contract/revenue_settlement.css').read_text()
+        base_css = '''
+        *{box-sizing:border-box}body{margin:0;padding:28px;background:#f6f8fb;color:#243347;font:14px Arial,"Microsoft YaHei",sans-serif}
+        a{color:#008b88;text-decoration:none}h1,h2,h3,p{margin-top:0}.h3{font-size:22px}.small{font-size:12px}.text-muted{color:#758292}
+        .card{background:#fff;border:1px solid #dce1e7;border-radius:8px;overflow:hidden}.btn{display:inline-block;border:1px solid #cbd3db;border-radius:5px;padding:8px 12px;font-size:13px;background:white;color:#4e6073;cursor:pointer;white-space:nowrap}.btn-primary{background:#008b88;color:white;border-color:#008b88}.btn-sm{padding:5px 9px;font-size:12px}.btn-outline-primary{color:#008b88;border-color:#008b88}.btn-group{display:flex;gap:4px}
+        .form-label{display:block}.form-control,.form-select{display:block;width:100%;border:1px solid #dce1e7;background:white;border-radius:5px;padding:7px 10px;color:#34445a}.form-check-input{width:16px;height:16px}.badge{padding:4px 6px;font-size:11px;border-radius:4px}.bg-success-lt{background:#e7f5ee;color:#258356}
+        .d-flex{display:flex}.align-items-center{align-items:center}.justify-content-between{justify-content:space-between}.ms-auto{margin-left:auto}.gap-2{gap:8px}.gap-3{gap:16px}.mb-1{margin-bottom:4px}.mb-2{margin-bottom:8px}.mb-3{margin-bottom:16px}.mt-2{margin-top:8px}.mx-2{margin:0 8px}.mb-0{margin-bottom:0}.table{width:100%;border-collapse:collapse}.table th{text-align:left;font-weight:500;background:#f6f8fb;color:#758292}.table td,.table th{padding:9px;border-bottom:1px solid #e9edf1}.text-end{text-align:right!important}.table-responsive{overflow:auto}[hidden]{display:none!important}.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.py-3{padding:16px}.opacity-50{opacity:.5}
+        '''
+        for kind, mode in [('invoice', 'existing'), ('invoice', 'new'), ('receipt', 'existing')]:
+            source_id = saved.pk if kind == 'invoice' else rec.pk
+            response = request_page(kind=kind, query=f'mode={mode}&source={source_id}&line={extra_line.pk}')
+            html = response.content.decode()
+            html = re.sub(r'<link[^>]+revenue_settlement.css[^>]*>', '', html)
+            html = re.sub(r'<script[^>]+revenue_settlement.js[^>]*></script>', '', html)
+            output = (f'<!doctype html><html><head><meta charset="utf-8"><style>{base_css}{css}</style>'
+                      f'</head><body>{html}</body></html>')
+            (preview_dir / f'{kind}-{mode}.html').write_text(output, encoding='utf-8')
 print('PASS: real templates render, contextual POST persists and replays, permissions and forged target are enforced')
 
 # Apply/reverse the real migration and compare model state, preserving all business facts.

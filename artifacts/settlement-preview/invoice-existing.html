@@ -1,0 +1,181 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+        *{box-sizing:border-box}body{margin:0;padding:28px;background:#f6f8fb;color:#243347;font:14px Arial,"Microsoft YaHei",sans-serif}
+        a{color:#008b88;text-decoration:none}h1,h2,h3,p{margin-top:0}.h3{font-size:22px}.small{font-size:12px}.text-muted{color:#758292}
+        .card{background:#fff;border:1px solid #dce1e7;border-radius:8px;overflow:hidden}.btn{display:inline-block;border:1px solid #cbd3db;border-radius:5px;padding:8px 12px;font-size:13px;background:white;color:#4e6073;cursor:pointer;white-space:nowrap}.btn-primary{background:#008b88;color:white;border-color:#008b88}.btn-sm{padding:5px 9px;font-size:12px}.btn-outline-primary{color:#008b88;border-color:#008b88}.btn-group{display:flex;gap:4px}
+        .form-label{display:block}.form-control,.form-select{display:block;width:100%;border:1px solid #dce1e7;background:white;border-radius:5px;padding:7px 10px;color:#34445a}.form-check-input{width:16px;height:16px}.badge{padding:4px 6px;font-size:11px;border-radius:4px}.bg-success-lt{background:#e7f5ee;color:#258356}
+        .d-flex{display:flex}.align-items-center{align-items:center}.justify-content-between{justify-content:space-between}.ms-auto{margin-left:auto}.gap-2{gap:8px}.gap-3{gap:16px}.mb-1{margin-bottom:4px}.mb-2{margin-bottom:8px}.mb-3{margin-bottom:16px}.mt-2{margin-top:8px}.mx-2{margin:0 8px}.mb-0{margin-bottom:0}.table{width:100%;border-collapse:collapse}.table th{text-align:left;font-weight:500;background:#f6f8fb;color:#758292}.table td,.table th{padding:9px;border-bottom:1px solid #e9edf1}.text-end{text-align:right!important}.table-responsive{overflow:auto}[hidden]{display:none!important}.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.py-3{padding:16px}.opacity-50{opacity:.5}
+        .settlement-page { max-width: 1440px; margin: 0 auto; padding-bottom: 12px; }
+.settlement-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.settlement-layout { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 20px; align-items: start; }
+.settlement-target { position: sticky; top: 16px; }
+.settlement-section-heading { display: flex; gap: 10px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--tblr-border-color, #dce1e7); }
+.settlement-section-heading h2, .settlement-new-details h3 { font-size: 14px; font-weight: 600; margin: 0; }
+.settlement-step { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--tblr-primary, #008b88); background: rgba(var(--tblr-primary-rgb, 0, 139, 136), .1); }
+.settlement-target-item { padding: 20px 18px; }
+.settlement-target-item + .settlement-target-item { border-top: 1px solid var(--tblr-border-color, #dce1e7); }
+.settlement-target-item h3 { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+.settlement-balance { padding: 14px; border-radius: 6px; background: rgba(var(--tblr-primary-rgb, 0, 139, 136), .06); }
+.settlement-balance span { display: block; font-size: 12px; color: var(--tblr-secondary, #667382); margin-bottom: 4px; }
+.settlement-balance strong { font-size: 25px; font-variant-numeric: tabular-nums; color: var(--tblr-primary, #008b88); }
+.settlement-metrics { display: flex; gap: 20px; margin: 14px 0 20px; }
+.settlement-metrics dt, .settlement-meta dt { font-size: 12px; font-weight: 400; color: var(--tblr-secondary, #667382); }
+.settlement-metrics dd { margin: 3px 0 0; font-weight: 500; font-variant-numeric: tabular-nums; }
+.settlement-meta { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px 12px; margin: 0; font-size: 12px; }
+.settlement-meta dd { margin: 0; overflow-wrap: anywhere; }
+.settlement-flow-note { padding: 12px 18px; border-top: 1px solid var(--tblr-border-color, #dce1e7); font-size: 12px; color: var(--tblr-secondary, #667382); }
+.settlement-source, .settlement-allocation { padding: 16px 18px; }
+.settlement-source-picker { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(0, 2.5fr); gap: 12px; }
+.settlement-page .form-label { font-size: 12px; margin-bottom: 5px; font-weight: 500; }
+.settlement-page .form-control, .settlement-page .form-select { min-height: 36px; padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
+.settlement-page .form-select { text-overflow: ellipsis; }
+.settlement-source-summary { display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 12px; background: var(--tblr-bg-surface-secondary, #f5f7fa); border-radius: 5px; font-size: 13px; }
+.settlement-source-summary[hidden] { display: none; }
+.settlement-source-summary strong { margin-left: 8px; font-variant-numeric: tabular-nums; }
+.settlement-detail-area { margin-top: 12px; max-height: 240px; overflow: auto; }
+.settlement-detail-area .table th { font-size: 11px; }
+.settlement-detail-area .table td { vertical-align: middle; font-size: 13px; padding: 8px; }
+.settlement-allocation { border-top: 1px solid var(--tblr-border-color, #dce1e7); }
+.settlement-allocation > .settlement-section-heading { padding: 0 0 14px; border: 0; }
+.settlement-form-row { display: flex; align-items: start; gap: 10px; padding: 12px; margin-bottom: 8px; background: var(--tblr-bg-surface-secondary, #f5f7fa); border: 1px solid var(--tblr-border-color, #dce1e7); border-radius: 6px; flex-wrap: wrap; }
+.settlement-row-number { flex: 0 0 20px; font-size: 12px; color: var(--tblr-secondary, #667382); padding-top: 29px; }
+.settlement-row-field { flex: 1 1 180px; min-width: 0; }
+.settlement-row-target { flex-basis: calc(100% - 60px); }
+.settlement-row-field:has([data-settlement-amount]) { flex: 0 1 190px; }
+.settlement-delete { position: relative; margin: 27px 0 0 auto; cursor: pointer; color: var(--tblr-secondary, #667382); }
+.settlement-delete input { position: absolute; opacity: 0; width: 100%; height: 100%; inset: 0; cursor: pointer; }
+.settlement-delete:focus-within { outline: 2px solid var(--tblr-primary, #008b88); }
+.settlement-delete:has(input:checked) { color: var(--tblr-danger, #d63939); }
+.settlement-document-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.settlement-new-details { margin-top: 18px; }
+.settlement-administration { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--tblr-border-color, #dce1e7); border-radius: 6px; }
+.settlement-administration summary { cursor: pointer; font-size: 13px; }
+.settlement-admin-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 720px; margin-top: 12px; }
+.settlement-footer { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 16px; background: var(--tblr-bg-surface, #fff); border: 1px solid var(--tblr-border-color, #dce1e7); border-radius: 6px; padding: 12px 16px; box-shadow: 0 -3px 14px rgba(0, 0, 0, .03); }
+.settlement-total { font-size: 12px; color: var(--tblr-secondary, #667382); white-space: nowrap; }
+.settlement-total strong { margin-left: 8px; font-size: 20px; color: var(--tblr-body-color, #182433); font-variant-numeric: tabular-nums; }
+.settlement-page .errorlist { color: var(--tblr-danger, #d63939); padding-left: 16px; font-size: 12px; margin: 4px 0; }
+@media (max-width: 1000px) { .settlement-layout { grid-template-columns: 250px minmax(0, 1fr); gap: 14px; } .settlement-document-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .settlement-layout { grid-template-columns: 1fr; } .settlement-target { position: static; } .settlement-source-picker, .settlement-document-fields { grid-template-columns: 1fr; } .settlement-footer { flex-wrap: wrap; position: static; } .settlement-admin-fields { grid-template-columns: 1fr; } }
+</style></head><body>
+
+<div class="settlement-page">
+  <header class="settlement-heading">
+    <div><h1 class="h3 mb-1">关联发票</h1>
+      <div class="text-muted small"><a href="/test/">ONE-ONE</a><span class="mx-2">/</span>ONE</div></div>
+    <a class="btn btn-sm btn-outline-secondary" href="/test/#contract-chain"><i class="mdi mdi-arrow-left" aria-hidden="true"></i> 返回合同</a>
+  </header>
+  
+  
+  <form method="post" id="settlement-form" data-kind="invoice" data-mode="existing" data-fixed-target="5">
+    <input type="hidden" name="csrfmiddlewaretoken" value="LB0bNiUNXth7cA2L8QmfGolQsFSD6nUrCwHxJY7OG69QNlRWkSJtUVNr0eoWBRBc"><input type="hidden" name="operation_token" value="eyJjb250cmFjdCI6MSwidXNlciI6Nywia2luZCI6Imludm9pY2UiLCJtb2RlIjoiZXhpc3RpbmciLCJrZXkiOiIyNTI4MjQxZjUxMTM0N2Q1OGY3ZWI1MDhhNmI2MjUwZSJ9:1xLymU:KMMzWN7MSeEyLyDK1D1hx7lLbgjpWNRset0s4WyCIeE">
+    
+    <div class="settlement-layout">
+      <aside class="settlement-target card">
+        <div class="settlement-section-heading"><span class="settlement-step">1</span><h2>本次应收</h2><span class="badge bg-success-lt ms-auto">已确认</span></div>
+        
+        <div class="settlement-target-item">
+          <h3>ONE-EXTRA</h3>
+          <div class="text-muted small mb-3">2020-01-01 — 2020-01-01</div>
+          <div class="settlement-balance"><span>待关联发票</span><strong>70.00</strong></div>
+          <dl class="settlement-metrics"><div><dt>应收净额</dt><dd>100.00</dd></div><div><dt>已关联发票</dt><dd>30.00</dd></div></dl>
+          <dl class="settlement-meta"><dt>项目</dt><dd>ONE-EXTRA</dd><dt>订单</dt><dd>—</dd><dt>账单</dt><dd><a href="/test/">ONE-EXTRA</a></dd></dl>
+        </div>
+        
+        <div class="settlement-flow-note"><i class="mdi mdi-arrow-right" aria-hidden="true"></i> 选择发票，再将发票明细关联到此应收</div>
+      </aside>
+      <section class="card settlement-workspace">
+        <div class="settlement-section-heading"><span class="settlement-step">2</span><h2>发票与明细</h2>
+          <div class="btn-group btn-group-sm ms-auto"><a class="btn btn-primary" href="/settle/1/invoice/?mode=existing&amp;source=2&amp;line=5">选择已有</a><a class="btn btn-outline-secondary" href="/settle/1/invoice/?mode=new&amp;source=2&amp;line=5">新建发票</a></div>
+        </div>
+        <div class="settlement-source">
+          
+          <div class="settlement-source-picker"><div><label for="source-search" class="form-label">搜索发票</label><input type="search" class="form-control" id="source-search" placeholder="输入号码筛选"></div><div><label for="id_settlement-source" class="form-label">选择已有发票</label><select name="settlement-source" class="form-select" required id="id_settlement-source">
+  <option value="">---------</option>
+
+  <option value="2" selected data-balance="30.00">UI-INV / 总额 80.00 / 可用 30.00</option>
+
+  <option value="1" data-balance="0.00">INV-1 / 总额 120.00 / 可用 0.00</option>
+
+</select></div></div>
+          <div id="source-load-error" class="text-danger small mt-2" role="alert" hidden></div>
+          <div class="settlement-source-summary" id="source-summary" >
+            <i class="mdi mdi-file-document-outline" aria-hidden="true"></i>
+            <a id="source-record-link" href="/test/">UI-INV</a><span class="ms-auto text-muted">可用余额 <strong id="source-available"></strong></span>
+          </div>
+          <div id="source-detail-area" class="settlement-detail-area">
+            <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>发票明细</th><th class="text-end">金额</th><th class="text-end">可关联余额</th><th></th></tr></thead><tbody id="source-detail-body">
+              <tr><td>#1 安装</td><td class="text-end">30.00</td><td class="text-end">10.00</td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary" data-use-detail="2" >使用此明细</button></td></tr>
+              <tr><td>#2 运维</td><td class="text-end">50.00</td><td class="text-end">20.00</td><td class="text-end"><button type="button" class="btn btn-sm btn-outline-primary" data-use-detail="3" >使用此明细</button></td></tr>
+              
+            </tbody></table></div>
+          </div>
+          
+          
+          
+        </div>
+        <div id="allocation-card" class="settlement-allocation">
+          <div class="settlement-section-heading"><span class="settlement-step">3</span><h2>确认明细与关联金额</h2><button type="button" class="btn btn-sm btn-outline-secondary ms-auto" data-add-form="rows"><i class="mdi mdi-plus" aria-hidden="true"></i> 添加分配</button></div>
+          <input type="hidden" name="rows-TOTAL_FORMS" value="1" id="id_rows-TOTAL_FORMS"><input type="hidden" name="rows-INITIAL_FORMS" value="1" id="id_rows-INITIAL_FORMS"><input type="hidden" name="rows-MIN_NUM_FORMS" value="0" id="id_rows-MIN_NUM_FORMS"><input type="hidden" name="rows-MAX_NUM_FORMS" value="100" id="id_rows-MAX_NUM_FORMS">
+          <div id="rows-forms"><div class="settlement-form-row " data-form-row>
+  <span class="settlement-row-number">1</span>
+  <div hidden><select name="rows-0-receivable_line" class="form-select" id="id_rows-0-receivable_line">
+  <option value="">---------</option>
+
+  <option value="5" selected data-balance="70.00">ONE-EXTRA · 2020-01 · ONE-EXTRA / 无订单 · 剩余 70.00</option>
+
+</select></div>
+  
+  <div class="settlement-row-field "><label class="form-label" for="id_rows-0-invoice_line">发票明细</label><select name="rows-0-invoice_line" class="form-select" id="id_rows-0-invoice_line">
+  <option value="" selected>---------</option>
+
+  <option value="2" data-balance="10.00">#1 安装 / 金额 30.00 / 可用 10.00</option>
+
+  <option value="3" data-balance="20.00">#2 运维 / 金额 50.00 / 可用 20.00</option>
+
+</select></div>
+  
+  <div class="settlement-row-field "><label class="form-label" for="id_rows-0-amount">本次金额</label><input type="number" name="rows-0-amount" min="0.01" step="0.01" class="form-control" data-settlement-amount="1" id="id_rows-0-amount"></div>
+  
+  <label class="settlement-delete" title="移除此行"><input type="checkbox" name="rows-0-DELETE" id="id_rows-0-DELETE"><i class="mdi mdi-close" aria-hidden="true"></i><span class="visually-hidden">删除此行</span></label>
+  
+</div>
+</div>
+          
+        </div>
+        <template id="rows-empty"><div class="settlement-form-row " data-form-row>
+  <span class="settlement-row-number">__number__</span>
+  <div hidden><select name="rows-__prefix__-receivable_line" class="form-select" id="id_rows-__prefix__-receivable_line">
+  <option value="" selected>---------</option>
+
+  <option value="5" data-balance="70.00">ONE-EXTRA · 2020-01 · ONE-EXTRA / 无订单 · 剩余 70.00</option>
+
+</select></div>
+  
+  <div class="settlement-row-field "><label class="form-label" for="id_rows-__prefix__-invoice_line">发票明细</label><select name="rows-__prefix__-invoice_line" class="form-select" id="id_rows-__prefix__-invoice_line">
+  <option value="" selected>---------</option>
+
+  <option value="2" data-balance="10.00">#1 安装 / 金额 30.00 / 可用 10.00</option>
+
+  <option value="3" data-balance="20.00">#2 运维 / 金额 50.00 / 可用 20.00</option>
+
+</select></div>
+  
+  <div class="settlement-row-field "><label class="form-label" for="id_rows-__prefix__-amount">本次金额</label><input type="number" name="rows-__prefix__-amount" min="0.01" step="0.01" class="form-control" data-settlement-amount="1" id="id_rows-__prefix__-amount"></div>
+  
+  <label class="settlement-delete" title="移除此行"><input type="checkbox" name="rows-__prefix__-DELETE" id="id_rows-__prefix__-DELETE"><i class="mdi mdi-close" aria-hidden="true"></i><span class="visually-hidden">删除此行</span></label>
+  
+</div>
+</template>
+      </section>
+    </div>
+    <details class="settlement-administration" ><summary>经办信息 <span class="text-muted small">tester</span></summary><div class="settlement-admin-fields">
+      <div><label class="form-label" for="id_settlement-operator">经办人</label><input type="text" name="settlement-operator" value="tester" maxlength="100" class="form-control" required id="id_settlement-operator"></div><div><label class="form-label" for="id_settlement-approval_batch_no">审批批次号</label><input type="text" name="settlement-approval_batch_no" value="SET-2528241f511347d58f7e" maxlength="100" class="form-control" required id="id_settlement-approval_batch_no"></div>
+    </div></details>
+    <footer class="settlement-footer">
+      <div></div>
+      <div class="d-flex align-items-center gap-3"><div class="settlement-total">本次合计 <strong id="allocation-total">0.00</strong></div><a class="btn btn-outline-secondary" href="/test/#contract-chain">取消</a><button type="submit" class="btn btn-primary" id="settlement-submit" data-normal-label="确认关联">确认关联</button></div>
+    </footer>
+  </form>
+</div>
+
+</body></html>

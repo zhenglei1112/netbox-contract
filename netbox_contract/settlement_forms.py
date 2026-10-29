@@ -22,9 +22,8 @@ def style(form):
 
 def target_label(line, kind):
     item = line.contract_line
-    return (f'{item.project} / {item.revenue_order or "无订单"} / {item.charge_item} / '
-            f'{line.canonical_period or line.bill.billing_period} / {line.billing_rule} / '
-            f'{line.start_date}～{line.end_date} / 剩余 {remaining(line, kind):.2f}')
+    return (f'{item.charge_item} · {line.canonical_period or line.bill.billing_period} · '
+            f'{item.project} / {item.revenue_order or "无订单"} · 剩余 {remaining(line, kind):.2f}')
 
 
 class BalanceSelect(forms.Select):
@@ -123,7 +122,7 @@ class SettlementRowForm(forms.Form):
                                             queryset=m.RevenueInvoiceMapping.objects.none())
     amount = forms.DecimalField(label='本次金额', min_value=Decimal('0.01'), max_digits=14, decimal_places=2)
 
-    def __init__(self, *args, targets, user, kind, mode, source=None, **kwargs):
+    def __init__(self, *args, targets, user, kind, mode, source=None, new_detail_choices=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['receivable_line'].queryset = targets
         self.fields['receivable_line'].widget = BalanceSelect(lambda obj: remaining(obj, kind))
@@ -133,6 +132,8 @@ class SettlementRowForm(forms.Form):
             self.fields.pop('invoice_mapping')
             if mode == 'new':
                 self.fields.pop('invoice_line')
+                if new_detail_choices is not None:
+                    self.fields['new_line_no'].widget = forms.Select(choices=new_detail_choices)
             else:
                 self.fields.pop('new_line_no')
                 self.fields['invoice_line'].queryset = visible(m.RevenueInvoiceLine, user).filter(invoice=source)
