@@ -3,6 +3,7 @@ from netbox.views.generic import ObjectChangeLogView
 from utilities.urls import get_model_urls
 
 from . import models, views
+from .contract_order_filters import ContractPaymentOrdersView
 
 urlpatterns = [
     # Service Providers
@@ -56,6 +57,11 @@ urlpatterns = [
     # Contracts
     path('contracts/', views.ContractListView.as_view(), name='contract_list'),
     path('contracts/add/', views.ContractEditView.as_view(), name='contract_add'),
+    path(
+        'contracts/<int:pk>/payment-orders/',
+        ContractPaymentOrdersView.as_view(),
+        name='contract_payment_orders',
+    ),
     path(
         'contracts/import/',
         views.ContractBulkImportView.as_view(),

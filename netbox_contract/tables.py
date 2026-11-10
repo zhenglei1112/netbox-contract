@@ -246,17 +246,27 @@ class InvoiceListTable(NetBoxTable):
     tags = columns.TagColumn(url_name='plugins:netbox_contract:invoice_list')
     actions = columns.ActionsColumn(
         extra_buttons="""
-            {% if contract_faults_url and record.period_start and record.period_end %}
+            {% if contract_orders_url or contract_faults_url and record.period_start and record.period_end %}
                 <button type="button"
+                        {% if contract_faults_url and record.period_start and record.period_end %}
                         hx-get="{{ contract_faults_url }}?fault_occurrence_time_after={{ record.period_start|date:'Y-m-d' }}&amp;fault_occurrence_time_before={{ record.period_end|date:'Y-m-d' }}{% for tag in record.tags.all %}&amp;fault_tag={{ tag.pk }}{% endfor %}"
                         hx-target="#contract_otn_faults"
                         hx-swap="outerHTML"
                         hx-push-url="false"
                         hx-indicator="find .invoice-fault-filter-indicator"
                         hx-disabled-elt="this"
+                        {% endif %}
+                        {% if contract_orders_url %}
+                        data-payment-orders-url="{{ contract_orders_url }}?payment={{ record.pk }}"
+                        {% endif %}
                         class="btn btn-sm btn-outline-primary position-relative"
+                        {% if contract_orders_url %}
+                        title="筛选对应工单及故障"
+                        aria-label="筛选对应工单及故障"
+                        {% else %}
                         title="筛选对应故障"
-                        aria-label="筛选对应故障">
+                        aria-label="筛选对应故障"
+                        {% endif %}>
                     <i class="mdi mdi-filter-outline"></i>
                     <span class="spinner-border spinner-border-sm htmx-indicator invoice-fault-filter-indicator position-absolute top-50 start-50 translate-middle"
                           role="status"

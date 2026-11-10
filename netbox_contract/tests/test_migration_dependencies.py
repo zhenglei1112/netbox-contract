@@ -95,6 +95,16 @@ def test_revenue_migrations_are_schema_only_except_sla_balance_conversion():
         if not path.name[:4].isdigit() or int(path.name[:4]) < 48:
             continue
         tree = ast.parse(path.read_text(encoding='utf-8'))
+        if path.name == '0072_remove_maintenance_pricing_status.py':
+            conversions = [node for node in ast.walk(tree)
+                           if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                           and node.func.attr == 'RunPython']
+            assert len(conversions) == 1
+            assert isinstance(conversions[0].args[0], ast.Name)
+            assert conversions[0].args[0].id == 'remove_item_status'
+            assert not any(isinstance(node, ast.Attribute) and node.attr == 'RunSQL'
+                           for node in ast.walk(tree))
+            continue
         if path.name == '0066_sla_deduction_remove_adjustments.py':
             conversions = [node for node in ast.walk(tree)
                            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)

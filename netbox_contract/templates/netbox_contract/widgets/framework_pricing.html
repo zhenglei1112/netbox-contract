@@ -1,0 +1,47 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'netbox_contract/framework_pricing.css' %}?v=20261105-aligned-billing-5">
+<script src="{% static 'netbox_contract/framework_pricing.js' %}?v=20261105-aligned-billing-5" defer></script>
+<div class="framework-pricing-editor" data-pricing-root data-profiles-id="{{ widget.attrs.id }}-profiles" data-template-id="{{ widget.attrs.id }}-template">
+  {# The following scripts use unique IDs even in prefixed forms. #}
+  {% with profiles_id=widget.attrs.id|add:"-profiles" template_id=widget.attrs.id|add:"-template" %}
+    {{ pricing_profiles|json_script:profiles_id }}
+    {{ pricing_template|json_script:template_id }}
+  {% endwith %}
+  <div class="d-flex gap-2 align-items-center flex-wrap">
+    <button type="button" class="btn btn-sm btn-outline-primary" data-pricing-open>维护收费标准</button>
+    <span class="text-muted" data-pricing-summary>尚未维护收费标准</span>
+  </div>
+  <dialog class="framework-pricing-dialog" aria-labelledby="{{ widget.attrs.id }}-title" data-pricing-dialog>
+    <div class="framework-pricing-dialog-header">
+      <h5 id="{{ widget.attrs.id }}-title" class="mb-0">维护框架代维收费标准</h5>
+      <button type="button" class="btn-close" aria-label="关闭收费标准弹窗" data-pricing-close></button>
+    </div>
+    <div class="framework-pricing-dialog-body">
+      <p class="text-muted" data-pricing-message></p>
+  <div data-pricing-toolbar class="framework-pricing-toolbar">
+    <button type="button" class="btn btn-sm btn-primary" data-pricing-create>载入标准代维模板</button>
+    <label class="btn btn-sm btn-outline-primary mb-0">导入 JSON<input type="file" accept=".json,application/json" class="visually-hidden" data-pricing-import></label>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-pricing-export>导出 JSON</button>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-pricing-clear-prices>清空所有单价</button>
+    <span class="framework-pricing-toolbar-count" data-pricing-count></span>
+  </div>
+  <div class="alert alert-danger" role="alert" data-pricing-error hidden></div>
+  <div data-pricing-fields></div>
+  <details class="mt-3">
+    <summary>JSON 原文 / 高级编辑</summary>
+    <button type="button" class="btn btn-sm btn-outline-danger my-2" data-pricing-clear>删除整张收费表</button>
+    {% include 'django/forms/widgets/textarea.html' %}
+    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-pricing-apply>将 JSON 应用到界面</button>
+  </details>
+  <noscript>请通过 JSON 原文编辑收费标准；保存时将验证格式。</noscript>
+    </div>
+    <div class="framework-pricing-dialog-footer">
+      <span class="text-muted small">修改保留在本页，保存合同后生效。</span>
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-secondary" data-pricing-cancel>取消放弃</button>
+        <button type="button" class="btn btn-primary" data-pricing-done>完成编辑并应用</button>
+      </div>
+    </div>
+  </dialog>
+  <noscript>请启用 JavaScript 后打开收费标准编辑弹窗。</noscript>
+</div>

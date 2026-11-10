@@ -18,6 +18,10 @@
               <td>{{ object.description }}</td>
             </tr>
             <tr>
+              <th scope="row">维护收费界面</th>
+              <td>{{ object.get_maintenance_pricing_mode_display }}</td>
+            </tr>
+            <tr>
               <th scope="row">{% trans "Color" %}</th>
               <th scope="row">
               <span class="color-label" style="background-color: #{{ object.color }}">&nbsp;</span></th>

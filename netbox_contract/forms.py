@@ -30,6 +30,8 @@ from utilities.forms.widgets import DatePicker, HTMXSelect
 
 from .constants import ASSIGNEMENT_MODELS, SERVICE_PROVIDER_MODELS
 from .billing_rule_fields import BILLING_RULE_FIELDS, BILLING_RULE_TYPES
+from .framework_pricing import validate_contract_pricing
+from .pricing_widgets import FrameworkPricingWidget, configure_pricing_widget
 
 
 from .models import (
@@ -56,6 +58,10 @@ User = get_user_model()
 
 class ContractForm(NetBoxModelForm):
     comments = CommentField(label=_('Comments'))
+    maintenance_pricing = forms.JSONField(
+        required=False, label='维护收费标准', widget=FrameworkPricingWidget(attrs={'rows': 12}),
+        help_text='仅框架代维启用；导入只填充当前表单，保存合同后生效。',
+    )
 
     external_party_object = DynamicModelChoiceField(
         queryset=ServiceProvider.objects.all(),
@@ -83,6 +89,8 @@ class ContractForm(NetBoxModelForm):
     def __init__(self, *args, **kwargs):
         initial = kwargs.get('initial', None)
         super().__init__(*args, **kwargs)
+
+        configure_pricing_widget(self)
 
         # Initialize the external party object
         if self.instance.pk:
@@ -117,6 +125,7 @@ class ContractForm(NetBoxModelForm):
             'mrc',
             'nrc',
             'invoice_frequency',
+            'maintenance_pricing',
             'compliance_manager',
             'parent',
             'documents',
@@ -131,6 +140,15 @@ class ContractForm(NetBoxModelForm):
 
     def clean(self):
         super().clean()
+        if 'maintenance_pricing' in self.cleaned_data:
+            value = self.cleaned_data['maintenance_pricing']
+            value = {} if value is None else value
+            try:
+                value = validate_contract_pricing(value, self.cleaned_data.get('contract_type'))
+            except ValidationError as exc:
+                self.add_error('maintenance_pricing', exc)
+            else:
+                self.cleaned_data['maintenance_pricing'] = value
 
 
 class ContractFilterForm(ContactModelFilterForm, TenancyFilterForm, NetBoxModelFilterSetForm):
@@ -266,6 +284,7 @@ class ContractTypeForm(NetBoxModelForm):
         fields = (
             'name',
             'description',
+            'maintenance_pricing_mode',
             'color',
             'tags',
         )

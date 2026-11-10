@@ -1,0 +1,18 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'netbox_contract/framework_pricing.css' %}?v=20261105-aligned-billing-5">
+<div class="card mb-3" data-pricing-root data-readonly="true" data-value-id="contract-maintenance-pricing">
+  <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <h5 class="mb-0">框架代维收费标准</h5>
+    <div class="d-flex gap-2">
+      {% if perms.netbox_contract.change_contract %}<a href="{% url 'plugins:netbox_contract:contract_edit' pk=object.pk %}#id_maintenance_pricing" class="btn btn-sm btn-outline-primary">编辑收费标准</a>{% endif %}
+      {% if object.maintenance_pricing %}<button type="button" class="btn btn-sm btn-outline-secondary" data-pricing-export>导出 JSON</button>{% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    {{ object.maintenance_pricing|json_script:"contract-maintenance-pricing" }}
+    <div class="alert alert-danger" role="alert" data-pricing-error hidden></div>
+    <div data-pricing-fields></div>
+    <noscript><pre>{{ object.maintenance_pricing }}</pre></noscript>
+  </div>
+</div>
+<script src="{% static 'netbox_contract/framework_pricing.js' %}?v=20261105-aligned-billing-5" defer></script>

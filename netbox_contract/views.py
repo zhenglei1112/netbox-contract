@@ -5,6 +5,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from urllib.parse import urlencode
 
 from dateutil.relativedelta import relativedelta
+from django.apps import apps
 from django.contrib import messages
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -18,9 +19,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.http import FileResponse, Http404, JsonResponse
 from django.utils import timezone
+from django.urls import reverse
 from netbox.views import generic
 from netbox.views.generic.utils import get_prerequisite_model
 from utilities.forms import restrict_form_fields
+from utilities.exceptions import AbortRequest
 from utilities.paginator import get_paginate_count
 from utilities.querydict import normalize_querydict
 from utilities.views import ObjectPermissionRequiredMixin, ViewTab, register_model_view
@@ -288,6 +291,11 @@ class ContractView(generic.ObjectView):
 
         return {
             'hidden_fields': hidden_fields,
+            'contract_orders_url': (
+                reverse('plugins:netbox_contract:contract_payment_orders', args=[instance.pk])
+                if apps.is_installed('netbox_oa')
+                and request.user.has_perm('netbox_oa.view_maintenanceorder') else ''
+            ),
             'invoices_table': invoices_table,
             'invoice_template': invoice_template,
             'invoicelines_table': invoicelines_table,
@@ -402,6 +410,27 @@ class InvoiceListView(generic.ObjectListView):
 class InvoiceEditView(generic.ObjectEditView):
     queryset = Invoice.objects.all()
     form = forms.InvoiceForm
+
+    def post(self, request, *args, **kwargs):
+        from .services.payment_orders import save_payment_and_advance
+
+        class PaymentSubmissionForm(self.form):
+            def save(self, *save_args, **save_kwargs):
+                save = super().save
+                try:
+                    instance, advanced = save_payment_and_advance(
+                        self.instance, lambda: save(*save_args, **save_kwargs), request.user,
+                    )
+                except (ValidationError, PermissionDenied) as exc:
+                    detail = '；'.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+                    raise AbortRequest(f'付款未提交，工单流程未变更：{detail}') from exc
+                if advanced:
+                    summary = f"付款已提交，已推进 {len(advanced)} 条工单：{'；'.join(advanced)}"
+                    transaction.on_commit(lambda: messages.success(request, summary))
+                return instance
+
+        self.form = PaymentSubmissionForm
+        return super().post(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
         """

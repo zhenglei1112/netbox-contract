@@ -2,11 +2,13 @@
 {% load plugins %}
 {% load render_table from django_tables2 %}
 {% load i18n %}
+{% load static %}
 {% block breadcrumbs %}
   {{ block.super }}
   <li class="breadcrumb-item"><a href="{% url 'plugins:netbox_contract:contract_list' %}?external_party={{ object.external_party.pk }}">{{ object.external_party }}</a></li>
 {% endblock %}
 {% block content %}
+  <script src="{% static 'netbox_contract/payment_orders.js' %}" defer></script>
   <div class="row mb-3">
     <div class="col col-md-6">
       <div class="card">
@@ -156,6 +158,9 @@
     <div class="col col-md-6">
       {% include 'inc/panels/tags.html' %}
       {% include 'inc/panels/comments.html' %}
+      {% if object.maintenance_pricing_profile == 'framework' or object.maintenance_pricing %}
+        {% include 'netbox_contract/inc/framework_pricing.html' %}
+      {% endif %}
       {% if invoice_template %}
       <div class="card">
         <h5 class="card-header">

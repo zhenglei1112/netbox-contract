@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / 'netbox_contract'
 TEST_FILES = (
+    'test_framework_pricing.py',
     'test_revenue_pricing.py',
     'test_revenue_date_forms.py',
     'test_revenue_anniversary.py',

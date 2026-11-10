@@ -1,0 +1,32 @@
+{% load django_tables2 %}
+<section class="card mb-3" id="oa-contract-orders" aria-label="服务工单">
+  <h5 class="card-header d-flex align-items-center justify-content-between gap-3">
+    <span class="d-inline-flex align-items-center flex-wrap gap-2">服务工单{% if payment %}<span class="badge text-bg-info ms-2">付款编号：{{ payment.number }} · 匹配 {{ oa_table.paginator.count }} 条工单</span>
+      {% if payment_validation %}
+      <span data-payment-validation="orders" class="badge text-wrap {% if payment_validation.missing_numbers or payment_validation.status == 'unmatched' %}text-bg-danger{% else %}text-bg-success{% endif %}">
+        全部工单对应：{% if payment_validation.missing_numbers %}未通过 · 未找到对应工单：{{ payment_validation.missing_numbers|join:"、" }}{% elif payment_validation.status == 'unmatched' %}未通过 · 无匹配工单{% else %}通过{% endif %}
+      </span>
+      <span data-payment-validation="stage" class="badge text-wrap {% if payment_validation.stage_valid %}text-bg-success{% elif payment_validation.stage_invalid %}text-bg-danger{% else %}text-bg-warning{% endif %}">
+        工单状态：{% if payment_validation.stage_valid %}通过 · 均处于付款申请阶段{% elif payment_validation.stage_invalid %}未通过 · {{ payment_validation.stage_invalid }} 条工单未处于付款申请阶段{% else %}无法校验（无匹配工单）{% endif %}
+      </span>
+      <span data-payment-validation="amount" class="badge text-wrap {% if payment_validation.status == 'matched' %}text-bg-success{% elif payment_validation.status == 'mismatch' %}text-bg-danger{% else %}text-bg-warning{% endif %}">
+        金额：{% if payment_validation.status == 'matched' %}通过{% elif payment_validation.status == 'mismatch' %}未通过{% elif payment_validation.status == 'incomplete' %}无法校验（{{ payment_validation.missing }} 条工单缺少验收金额）{% else %}无法校验（无匹配工单）{% endif %} · 付款 {{ payment.amount|floatformat:"2g" }} · 工单合计 {% if payment_validation.total != None %}{{ payment_validation.total|floatformat:"2g" }}{% else %}—{% endif %}{% if payment_validation.status == 'mismatch' %} · 差额 {{ payment_validation.difference|floatformat:"2g" }}{% endif %}
+      </span>
+      {% endif %}
+    {% endif %}</span>
+    {% if payment %}
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-contract-clear-filters
+            title="清除筛选" aria-label="清除筛选">
+      <i class="mdi mdi-filter-remove-outline" aria-hidden="true"></i> 清除筛选
+    </button>
+    {% endif %}
+  </h5>
+  <div class="table-responsive">{% render_table oa_table 'inc/table.html' %}</div>
+  {% if oa_table.page.has_other_pages %}
+  <nav class="card-footer d-flex align-items-center gap-3" aria-label="关联工单分页">
+    {% if oa_table.page.has_previous %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% querystring oa_table.prefixed_page_field=oa_table.page.previous_page_number %}">上一页</button>{% endif %}
+    <span>第 {{ oa_table.page.number }} / {{ oa_table.paginator.num_pages }} 页 · 共 {{ oa_table.paginator.count }} 条</span>
+    {% if oa_table.page.has_next %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% querystring oa_table.prefixed_page_field=oa_table.page.next_page_number %}">下一页</button>{% endif %}
+  </nav>
+  {% endif %}
+</section>

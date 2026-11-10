@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import ContentType
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
 from drf_yasg.utils import swagger_serializer_method
 from netbox.api.fields import ContentTypeField, SerializedPKRelatedField
 from netbox.api.serializers import NetBoxModelSerializer, WritableNestedSerializer
@@ -17,6 +17,7 @@ from ..models import (
     InvoiceLine,
     ServiceProvider,
 )
+from ..framework_pricing import validate_contract_pricing
 
 User = get_user_model()
 
@@ -99,6 +100,7 @@ class ContractTypeSerializer(NetBoxModelSerializer):
             'display',
             'name',
             'description',
+            'maintenance_pricing_mode',
             'tags',
             'custom_fields',
             'created',
@@ -123,6 +125,18 @@ class ContractSerializer(NetBoxModelSerializer):
     )
     current_pay_until = serializers.DateField(read_only=True)
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        value = attrs.get('maintenance_pricing', getattr(self.instance, 'maintenance_pricing', {}))
+        contract_type = attrs.get('contract_type', getattr(self.instance, 'contract_type', None))
+        try:
+            value = validate_contract_pricing(value, contract_type)
+            if 'maintenance_pricing' in attrs:
+                attrs['maintenance_pricing'] = value
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'maintenance_pricing': exc.messages}) from exc
+        return attrs
+
     class Meta:
         model = Contract
         fields = (
@@ -146,6 +160,7 @@ class ContractSerializer(NetBoxModelSerializer):
             'mrc',
             'nrc',
             'invoice_frequency',
+            'maintenance_pricing',
             'comments',
             'compliance_manager',
             'parent',

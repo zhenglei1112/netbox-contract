@@ -23,6 +23,7 @@ from virtualization.choices import VirtualMachineStatusChoices
 
 from .services.revenue_pricing import AMOUNT_METHOD_CHOICES, PRICING_CHOICES, line_amount
 from .validators import validate_pdf_attachment
+from .framework_pricing import PROFILE_CHOICES, pricing_profile, validate_framework_pricing, validate_contract_pricing
 
 User = get_user_model()
 
@@ -115,6 +116,9 @@ class ContractType(ContractBaseModel):
     name = models.CharField(max_length=100, unique=True, verbose_name=_('name'))
     description = models.TextField(blank=True, verbose_name=_('description'))
     color = ColorField(default=ColorChoices.COLOR_GREY, verbose_name=_('color'))
+    maintenance_pricing_mode = models.CharField(
+        max_length=16, default='auto', choices=PROFILE_CHOICES, verbose_name='维护收费界面',
+    )
 
     class Meta:
         ordering = ('name',)
@@ -231,6 +235,9 @@ def get_default_external_party_type():
 class Contract(ContactsMixin, ContractBaseModel):
     name = models.CharField(max_length=100, verbose_name=_('name'))
     number = models.CharField(max_length=100, blank=True, null=True, verbose_name=_('number'))
+    maintenance_pricing = models.JSONField(
+        default=dict, blank=True, verbose_name='维护收费标准', validators=[validate_framework_pricing],
+    )
     contract_type = models.ForeignKey(
         to='netbox_contract.ContractType',
         on_delete=models.PROTECT,
@@ -342,6 +349,17 @@ class Contract(ContactsMixin, ContractBaseModel):
         verbose_name=_('parent'),
     )
 
+    def clean(self):
+        super().clean()
+        try:
+            self.maintenance_pricing = validate_contract_pricing(self.maintenance_pricing, self.contract_type)
+        except ValidationError as exc:
+            raise ValidationError({'maintenance_pricing': exc.messages}) from exc
+
+    @property
+    def maintenance_pricing_profile(self):
+        return pricing_profile(self.contract_type)
+
     def get_absolute_url(self):
         return reverse('plugins:netbox_contract:contract', args=[self.pk])
 
@@ -412,6 +430,11 @@ class Invoice(ContractBaseModel):
         ordering = ('-period_start',)
         verbose_name = _('invoice')
         verbose_name_plural = _('invoices')
+
+    def clean(self):
+        super().clean()
+        from .services.payment_orders import validate_payment_submission
+        validate_payment_submission(self)
 
     def __str__(self):
         return self.number
