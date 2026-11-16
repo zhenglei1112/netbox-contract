@@ -18,7 +18,8 @@ def pricing_profile(contract_type):
     if configured != 'auto':
         return configured
     name = contract_type.name
-    return 'framework' if '框架' in name and ('代维' in name or '维护' in name) else 'disabled'
+    enabled = name == '代维-日常' or ('框架' in name and ('代维' in name or '维护' in name))
+    return 'framework' if enabled else 'disabled'
 
 
 def empty_schedule():

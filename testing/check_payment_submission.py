@@ -57,6 +57,7 @@ class Task(models.Model):
     position = models.IntegerField(default=0)
     status = models.CharField(max_length=20, default='pending')
     comment = models.TextField(blank=True)
+    external_reference = models.CharField(max_length=200, blank=True)
 
     class Meta:
         app_label = 'auth'
@@ -126,7 +127,7 @@ class PaymentSubmissionTests(unittest.TestCase):
         return order
 
     def workflow(self, fail_number=None, permission=False):
-        def complete(*, pk, actor, comment):
+        def complete(*, pk, actor, comment, external_reference=''):
             task = Task.objects.get(pk=pk)
             order = Order.objects.get(pk=task.order_id)
             if order.number == fail_number:
@@ -135,10 +136,16 @@ class PaymentSubmissionTests(unittest.TestCase):
                 raise ValidationError('缺少用印扫描件')
             task.status = 'completed'
             task.comment = comment
+            task.external_reference = external_reference
             task.save()
-            order.current_position += 1
+            if order.current_position + 1 == len(order.steps_snapshot):
+                if not external_reference:
+                    raise ValidationError('缺少财务业务单号')
+                order.status = 'completed'
+            else:
+                order.current_position += 1
+                Task.objects.create(order_id=order.pk, position=order.current_position)
             order.save()
-            Task.objects.create(order_id=order.pk, position=order.current_position)
         return SimpleNamespace(complete_task=Mock(side_effect=complete))
 
     def advance(self, form, workflow):
@@ -267,7 +274,8 @@ class PaymentSubmissionTests(unittest.TestCase):
         return namespace['InvoiceEditView'](), messages
 
     def post_payment(self, view, workflow, **options):
-        request = SimpleNamespace(user=self.actor, data=self.form().data, **options)
+        payment_status = options.pop('payment_status', '已提交')
+        request = SimpleNamespace(user=self.actor, data=self.form(status=payment_status).data, **options)
         with patch.object(service, 'import_module', return_value=workflow), patch.object(
             service.apps, 'get_app_config', return_value=SimpleNamespace(name='netbox_oa'),
         ):
@@ -397,7 +405,7 @@ class PaymentSubmissionTests(unittest.TestCase):
 
     def test_other_statuses_templates_and_existing_submitted_are_unchanged(self):
         Order.objects.update(stage='ordering')
-        for status in ('计划', '已支付'):
+        for status in ('计划', '已取消'):
             form = self.form(status=status)
             self.assertTrue(form.is_valid(), form.errors)
         form = self.form(template=True)
@@ -415,6 +423,78 @@ class PaymentSubmissionTests(unittest.TestCase):
     def test_missing_oa_prevents_submission(self):
         with patch.object(service.apps, 'is_installed', return_value=False):
             self.assert_blocked(self.form(), '未启用服务工单插件')
+
+    def reach_final_payment(self):
+        for order in Order.objects.all():
+            order.steps_snapshot.append({'key': 'payment_eip', 'stage': 'payment', 'name': '付款'})
+            order.current_position = len(order.steps_snapshot) - 1
+            order.save()
+            Task.objects.filter(order_id=order.pk).delete()
+            Task.objects.create(order_id=order.pk, position=order.current_position)
+        Payment.objects.filter(pk=self.payment.pk).update(status='已提交')
+        self.payment.refresh_from_db()
+
+    def test_paid_completes_all_orders_and_records_paid_comment_and_reference(self):
+        self.reach_final_payment()
+        workflow = self.workflow()
+        _, advanced = self.advance(self.form(status='已支付'), workflow)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, '已支付')
+        self.assertEqual(advanced, ['OA-001 → 流程完成', 'OA-002 → 流程完成'])
+        self.assertEqual(Order.objects.filter(status='completed').count(), 2)
+        self.assertEqual(Task.objects.filter(status='pending').count(), 0)
+        for task in Task.objects.all():
+            self.assertIn('付款已支付，校验通过', task.comment)
+            self.assertIn('本次流转：付款 → 流程完成', task.comment)
+            self.assertIn(f'NetBox付款记录 #{self.payment.pk}（已支付）', task.external_reference)
+
+    def test_paid_does_not_skip_unfinished_approval_nodes(self):
+        with self.assertRaisesRegex(ValidationError, '尚未到最后的付款环节'):
+            self.advance(self.form(status='已支付'), self.workflow())
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, '计划')
+        self.assertFalse(Task.objects.filter(status='completed').exists())
+
+    def test_paid_failure_rolls_back_all_order_completions(self):
+        self.reach_final_payment()
+        with self.assertRaises(ValidationError):
+            self.advance(self.form(status='已支付'), self.workflow(fail_number='OA-002'))
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, '已提交')
+        self.assertEqual(Order.objects.filter(status='active').count(), 2)
+        self.assertEqual(Task.objects.filter(status='pending').count(), 2)
+
+    def test_paid_repeat_save_never_completes_tasks_again(self):
+        self.reach_final_payment()
+        self.advance(self.form(status='已支付'), self.workflow())
+        self.payment.refresh_from_db()
+        workflow = self.workflow()
+        _, advanced = self.advance(self.form(status='已支付'), workflow)
+        self.assertEqual(advanced, [])
+        workflow.complete_task.assert_not_called()
+
+    def test_paid_standard_toast_reports_completed_orders(self):
+        self.reach_final_payment()
+        view, messages = self.edit_view()
+        result = self.post_payment(view, self.workflow(), payment_status='已支付')
+        self.assertIn('object', result)
+        self.assertIn('付款已支付，已完成 2 条工单', messages.success.call_args.args[1])
+        self.assertIn('OA-001 → 流程完成', messages.success.call_args.args[1])
+
+    def test_paid_failure_shows_correct_status_and_no_success_toast(self):
+        self.reach_final_payment()
+        view, messages = self.edit_view()
+        result = self.post_payment(view, self.workflow(fail_number='OA-002'), payment_status='已支付')
+        self.assertIn('付款未确认已支付', result['error'])
+        messages.success.assert_not_called()
+
+    def test_paid_still_checks_amount_and_missing_numbers(self):
+        self.reach_final_payment()
+        for data, message in [({'amount': '101'}, '金额合计'),
+                              ({'number': 'OA-001、OA-002、Y-GD2611K63E'}, '未找到对应工单')]:
+            form = self.form(status='已支付', **data)
+            self.assertFalse(form.is_valid())
+            self.assertIn(message, str(form.errors))
 
     def test_real_invoice_model_calls_shared_validator(self):
         tree = ast.parse((ROOT / 'netbox_contract/models.py').read_text(encoding='utf-8'))

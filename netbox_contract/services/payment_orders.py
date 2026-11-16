@@ -66,13 +66,14 @@ def payment_order_validation(payment, orders):
 
 
 def validate_payment_submission(payment):
-    """Validate entry into 已提交 using pending M2M values supplied by NetBox."""
-    if payment.template or payment.status != '已提交':
+    """Validate entry into 已提交 or 已支付 using pending M2M values."""
+    if payment.template or payment.status not in {'已提交', '已支付'}:
         return
-    if payment.pk and type(payment).objects.filter(pk=payment.pk, status='已提交').exists():
+    if payment.pk and type(payment).objects.filter(pk=payment.pk, status=payment.status).exists():
         return
+    action = '提交付款' if payment.status == '已提交' else '确认付款已支付'
     if not apps.is_installed('netbox_oa'):
-        raise ValidationError({'status': '无法提交付款：未启用服务工单插件，无法进行工单校验。'})
+        raise ValidationError({'status': f'无法{action}：未启用服务工单插件，无法进行工单校验。'})
 
     pending = getattr(payment, '_m2m_values', {})
     if 'contracts' in pending:
@@ -94,22 +95,22 @@ def validate_payment_submission(payment):
         acceptance_removed_at=Subquery(acceptance.values('removed_at')[:1]),
     )
     if payment.amount is None:
-        raise ValidationError({'amount': '提交付款前必须填写付款金额。'})
+        raise ValidationError({'amount': f'{action}前必须填写付款金额。'})
     result = payment_order_validation(payment, orders)
     errors = []
     if result['missing_numbers']:
-        errors.append('无法提交付款：未找到对应工单：' + '、'.join(result['missing_numbers']) + '。')
+        errors.append(f'无法{action}：未找到对应工单：' + '、'.join(result['missing_numbers']) + '。')
     if result['status'] == 'unmatched':
-        errors.append('无法提交付款：未匹配到服务工单，请检查付款编号及关联合同。')
+        errors.append(f'无法{action}：未匹配到服务工单，请检查付款编号及关联合同。')
     elif result['status'] == 'incomplete':
-        errors.append(f"无法提交付款：{result['missing']} 条服务工单缺少有效验收金额。")
+        errors.append(f"无法{action}：{result['missing']} 条服务工单缺少有效验收金额。")
     elif result['status'] == 'mismatch':
         errors.append(
-            f"无法提交付款：付款金额 {payment.amount:.2f} 与服务工单金额合计 "
+            f"无法{action}：付款金额 {payment.amount:.2f} 与服务工单金额合计 "
             f"{result['total']:.2f} 不一致（差额 {result['difference']:.2f}）。"
         )
     if result['stage_invalid']:
-        errors.append(f"无法提交付款：{result['stage_invalid']} 条服务工单未处于付款申请阶段。")
+        errors.append(f"无法{action}：{result['stage_invalid']} 条服务工单未处于付款申请阶段。")
     if errors:
         raise ValidationError({'status': errors})
     return result
@@ -123,7 +124,7 @@ def payment_submission_comment(payment, order, order_count, total, actor, operat
                  if next_position < len(order.steps_snapshot) else '流程完成')
     actor_name = actor.get_full_name().strip() or actor.get_username()
     return (
-        '付款已提交，校验通过，自动流转。\n\n'
+        f'付款{payment.status}，校验通过，自动流转。\n\n'
         f'付款编号：{payment.number}\n'
         f'付款金额：{payment.amount:.2f} 元\n'
         f'关联工单：共 {order_count} 条，编号均已对应\n'
@@ -137,14 +138,15 @@ def payment_submission_comment(payment, order, order_count, total, actor, operat
 
 @transaction.atomic
 def save_payment_and_advance(payment, save, actor):
-    """Save a submitted payment and complete each current OA task atomically."""
+    """Advance submitted payments or finish paid payments atomically with OA."""
     previous_status = None
     if payment.pk:
         previous_status = type(payment).objects.select_for_update().filter(
             pk=payment.pk,
         ).values_list('status', flat=True).first()
-    submitting = not payment.template and payment.status == '已提交' and previous_status != '已提交'
-    if not submitting:
+    transitioning = (not payment.template and payment.status in {'已提交', '已支付'}
+                     and previous_status != payment.status)
+    if not transitioning:
         return save(), []
 
     pending = getattr(payment, '_m2m_values', {})
@@ -169,17 +171,27 @@ def save_payment_and_advance(payment, save, actor):
         ).first()
         if order.status != 'active' or order.stage != 'payment' or task is None:
             raise ValidationError(f'工单 {order.number} 没有可推进的付款申请任务，请刷新后重试。')
+        node = order.steps_snapshot[order.current_position]
+        if instance.status == '已支付' and (
+            node.get('key') != 'payment_eip' or order.current_position != len(order.steps_snapshot) - 1
+        ):
+            raise ValidationError(f'工单 {order.number} 尚未到最后的付款环节，不能确认付款已支付。')
+        options = {}
+        if instance.status == '已支付':
+            options['external_reference'] = f'NetBox付款记录 #{instance.pk}（已支付）：{instance.number}'
         try:
             services.complete_task(
                 pk=task.pk, actor=actor, comment=payment_submission_comment(
                     instance, order, len(orders), validation['total'], actor, operated_at,
-                ),
+                ), **options,
             )
         except ValidationError as exc:
             raise ValidationError(f"工单 {order.number} 推进失败：{'；'.join(exc.messages)}") from exc
         except PermissionDenied as exc:
             raise PermissionDenied(f'工单 {order.number} 推进失败：{exc}') from exc
         order.refresh_from_db()
+        if instance.status == '已支付' and order.status != 'completed':
+            raise ValidationError(f'工单 {order.number} 未完成流程，付款状态未修改。')
         next_step = ('流程完成' if order.status == 'completed' else
                      order.steps_snapshot[order.current_position]['name'])
         advanced.append(f'{order.number} → {next_step}')

@@ -423,9 +423,11 @@ class InvoiceEditView(generic.ObjectEditView):
                     )
                 except (ValidationError, PermissionDenied) as exc:
                     detail = '；'.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
-                    raise AbortRequest(f'付款未提交，工单流程未变更：{detail}') from exc
+                    failure = '付款未确认已支付' if self.instance.status == '已支付' else '付款未提交'
+                    raise AbortRequest(f'{failure}，工单流程未变更：{detail}') from exc
                 if advanced:
-                    summary = f"付款已提交，已推进 {len(advanced)} 条工单：{'；'.join(advanced)}"
+                    action = '完成' if instance.status == '已支付' else '推进'
+                    summary = f"付款{instance.status}，已{action} {len(advanced)} 条工单：{'；'.join(advanced)}"
                     transaction.on_commit(lambda: messages.success(request, summary))
                 return instance
 

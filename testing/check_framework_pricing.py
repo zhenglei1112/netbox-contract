@@ -72,15 +72,19 @@ class ScheduleTests(unittest.TestCase):
         self.assertTrue(all('status' not in item for item in policy.empty_schedule()['services']))
         policy.validate_framework_pricing(result)
 
-    def test_profiles_and_daily_disabled(self):
+    def test_profiles_and_daily_enabled(self):
         def t(name, mode='auto'):
             return types.SimpleNamespace(name=name, maintenance_pricing_mode=mode)
 
         self.assertEqual(policy.pricing_profile(t('代维-框架')), 'framework')
-        self.assertEqual(policy.pricing_profile(t('代维-日常')), 'disabled')
+        self.assertEqual(policy.pricing_profile(t('代维-日常')), 'framework')
+        self.assertEqual(policy.pricing_profile(t('维护-框架')), 'framework')
+        self.assertEqual(policy.pricing_profile(t('代维-日常', 'disabled')), 'disabled')
+        self.assertEqual(policy.pricing_profile(t('设备采购')), 'disabled')
         self.assertEqual(policy.pricing_profile(t('特殊分类', 'framework')), 'framework')
+        self.assertEqual(policy.validate_contract_pricing(priced(), t('代维-日常')), priced())
         with self.assertRaises(ValidationError):
-            policy.validate_contract_pricing(priced(), t('代维-日常'))
+            policy.validate_contract_pricing(priced(), t('代维-日常', 'disabled'))
         policy.validate_contract_pricing({}, None)
 
     def test_invalid_values(self):
@@ -203,8 +207,8 @@ class ScheduleTests(unittest.TestCase):
         f.fields['contract_type'].clean = lambda v: types.SimpleNamespace(
             name='代维-日常', maintenance_pricing_mode='auto'
         )
-        self.assertFalse(f.is_valid())
-        self.assertIn('maintenance_pricing', f.errors)
+        self.assertTrue(f.is_valid(), f.errors)
+        self.assertEqual(f.cleaned_data['maintenance_pricing'], priced())
 
     def test_migration_preserves_existing_and_roundtrip(self):
         state = ProjectState()
@@ -283,9 +287,11 @@ class ScheduleTests(unittest.TestCase):
         legacy['services'][0]['status'] = 'priced'
         self.assertEqual(serializer.validate({'maintenance_pricing': legacy})['maintenance_pricing'], priced())
         self.assertEqual(serializer.validate({'name': 'only name updated'}), {'name': 'only name updated'})
+        daily = types.SimpleNamespace(name='代维-日常', maintenance_pricing_mode='auto')
+        self.assertEqual(serializer.validate({'contract_type': daily}), {'contract_type': daily})
         with self.assertRaises(serializers.ValidationError):
             serializer.validate(
-                {'contract_type': types.SimpleNamespace(name='代维-日常', maintenance_pricing_mode='auto')}
+                {'contract_type': types.SimpleNamespace(name='设备采购', maintenance_pricing_mode='auto')}
             )
         with self.assertRaises(serializers.ValidationError):
             serializer.validate({'maintenance_pricing': None})

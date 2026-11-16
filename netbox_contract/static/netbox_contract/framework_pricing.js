@@ -421,8 +421,8 @@
         fields.hidden = !allowed;
         const toolbar = root.querySelector('[data-pricing-toolbar]');
         toolbar.style.setProperty('display', allowed ? 'flex' : 'none', 'important');
-        message.textContent = allowed ? '框架代维：逐项维护本合同单价，可从其他合同导出的 JSON 复用。' :
-          '当前合同分类未启用框架代维收费，日常代维暂不支持。已有数据不会因切换分类被自动删除。';
+        message.textContent = allowed ? '逐项维护本合同单价，可从其他合同导出的 JSON 复用。' :
+          '当前合同分类未启用维护收费。已有数据不会因切换分类被自动删除。';
       }
       typeField?.addEventListener('change', profileChanged);
       profileChanged();
