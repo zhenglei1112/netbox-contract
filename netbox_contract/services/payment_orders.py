@@ -65,9 +65,14 @@ def payment_order_validation(payment, orders):
     }
 
 
+def _requires_payment_order_workflow(payment):
+    return (not payment.template and not (payment.number or '').startswith('日常')
+            and payment.status in {'已提交', '已支付'})
+
+
 def validate_payment_submission(payment):
     """Validate entry into 已提交 or 已支付 using pending M2M values."""
-    if payment.template or payment.status not in {'已提交', '已支付'}:
+    if not _requires_payment_order_workflow(payment):
         return
     if payment.pk and type(payment).objects.filter(pk=payment.pk, status=payment.status).exists():
         return
@@ -144,7 +149,7 @@ def save_payment_and_advance(payment, save, actor):
         previous_status = type(payment).objects.select_for_update().filter(
             pk=payment.pk,
         ).values_list('status', flat=True).first()
-    transitioning = (not payment.template and payment.status in {'已提交', '已支付'}
+    transitioning = (_requires_payment_order_workflow(payment)
                      and previous_status != payment.status)
     if not transitioning:
         return save(), []

@@ -424,6 +424,43 @@ class PaymentSubmissionTests(unittest.TestCase):
         with patch.object(service.apps, 'is_installed', return_value=False):
             self.assert_blocked(self.form(), '未启用服务工单插件')
 
+    def test_daily_payment_without_orders_saves_status_without_oa(self):
+        for status in ('已提交', '已支付'):
+            with self.subTest(status=status), patch.object(
+                service.apps, 'is_installed', return_value=False,
+            ), patch.object(service.apps, 'get_model') as get_model:
+                workflow = self.workflow()
+                _, advanced = self.advance(
+                    self.form(number='日常2026.8.1-10.31服务费', status=status),
+                    workflow,
+                )
+                self.payment.refresh_from_db()
+                self.assertEqual(self.payment.status, status)
+                self.assertEqual(advanced, [])
+                get_model.assert_not_called()
+                workflow.complete_task.assert_not_called()
+
+    def test_daily_payment_skips_invalid_matching_orders_and_leaves_tasks_unchanged(self):
+        Order.objects.update(stage='acceptance')
+        Document.objects.all().delete()
+        for status in ('已提交', '已支付'):
+            with self.subTest(status=status):
+                workflow = self.workflow()
+                _, advanced = self.advance(self.form(
+                    number='日常 OA-001、OA-002、Y-GD2611K63E', status=status, amount='999',
+                ), workflow)
+                self.payment.refresh_from_db()
+                self.assertEqual(self.payment.status, status)
+                self.assertEqual(advanced, [])
+                workflow.complete_task.assert_not_called()
+                self.assertEqual(list(Order.objects.values_list('current_position', flat=True)), [0, 0])
+                self.assertEqual(Task.objects.filter(status='pending', comment='').count(), 2)
+
+    def test_daily_word_inside_number_does_not_exempt_payment(self):
+        for status in ('已提交', '已支付'):
+            with self.subTest(status=status):
+                self.assert_blocked(self.form(number='付款日常服务费', status=status), '未匹配到服务工单')
+
     def reach_final_payment(self):
         for order in Order.objects.all():
             order.steps_snapshot.append({'key': 'payment_eip', 'stage': 'payment', 'name': '付款'})
