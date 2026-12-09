@@ -4,6 +4,7 @@ import ast
 from datetime import date
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import django
 from django import forms
@@ -55,6 +56,7 @@ for model in model_tree.body:
     model_count += 1
     field_count += len(dates)
     Form = type(f'{model.name}DateForm', (Base,), dates.copy())
+    Form.instance = SimpleNamespace(pk=1)  # Existing object for date-edit validation.
     data = {name: '2026-10-27' for name in dates}
     bound = Form(data=data)
     assert bound.is_valid(), bound.errors.as_data()

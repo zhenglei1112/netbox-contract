@@ -2,8 +2,6 @@
 
 from datetime import date
 from decimal import Decimal
-import hashlib
-import json
 
 from .revenue_generation import _value, calculate_receivable_batches
 
@@ -118,24 +116,3 @@ def select_generation_range(calendar, start, end):
         'create_count': summary['ready_count'], 'create_total': summary['ready_amount'],
         'skip_count': len(rows) - summary['ready_count'],
     }
-
-
-def generation_fingerprint(preview):
-    """Detect changed candidates, price/quantity, dates and split calculations."""
-    candidates = []
-    for row in preview['rows']:
-        if not row['will_create']:
-            continue
-        batch = row['batch']
-        candidates.append({
-            'key': row['idempotent_key'], 'amount': row['amount'],
-            'date': row['receivable_date'], 'due': row['due_date'],
-            'start': row['active_start'], 'end': row['active_end'],
-            'rules': batch.billing_rule_ids,
-            'basis': batch.calculation_basis,
-            'segments': [{key: value for key, value in segment.items() if key != 'rule'}
-                         for segment in batch.segments_data],
-        })
-    candidates.sort(key=lambda item: item['key'])
-    payload = json.dumps(candidates, sort_keys=True, default=str, ensure_ascii=False)
-    return hashlib.sha256(payload.encode()).hexdigest()

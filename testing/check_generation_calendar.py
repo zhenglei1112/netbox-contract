@@ -63,7 +63,7 @@ for choice_node in ast.parse((ROOT / 'netbox_contract/models.py').read_text(enco
 sys.modules['netbox_contract.models'] = choice_module
 package.models = choice_module
 from netbox_contract.services.revenue_generation_calendar import (  # noqa: E402
-    build_generation_calendar, generation_fingerprint, select_generation_range,
+    build_generation_calendar, select_generation_range,
 )
 
 
@@ -143,7 +143,7 @@ namespace = dict(
     globals(), forms=forms, messages=messages, DjangoJSONEncoder=DjangoJSONEncoder,
     JsonResponse=JsonResponse, get_object_or_404=get_object_or_404, redirect=redirect, render=render,
     render_to_string=render_to_string, View=View, build_generation_calendar=build_generation_calendar,
-    generation_fingerprint=generation_fingerprint, urlencode=urlencode,
+    urlencode=urlencode,
 )
 exec(compile(ast.Module(body=[form_node], type_ignores=[]), '<production-calendar-form>', 'exec'), namespace)
 calendar_form = namespace['RevenueGenerationCalendarForm']
@@ -194,8 +194,8 @@ def validate():
     assert html.count('data-calendar-month=') == 12
     assert html.count('is-selected') == 3
     assert '专线月租' in html
-    scope = namespace['_generation_scope'](contract, form.cleaned_data, preview)
-    token = signing.dumps(scope, salt='revenue-generation')
+    assert 'data-calendar-confirm' not in html
+    assert controller.dispatch(request('post'), contract.pk).status_code == 405
 
     # Roll back real ORM writes if a later segment creation fails.
     from unittest.mock import patch
@@ -218,39 +218,11 @@ def validate():
         raise AssertionError('Expected injected failure')
     assert Bill.objects.count() == Line.objects.count() == Segment.objects.count() == 0
 
-    response = controller.post(request('post', {**data, 'confirm': '1', 'preview_token': token}), contract.pk)
-    assert response.status_code == 302
-    assert Line.objects.count() == Segment.objects.count() == Bill.objects.count() == 3
-    assert set(Bill.objects.values_list('billing_period', flat=True)) == {f'{year}-04', f'{year}-05', f'{year}-06'}
-    snapshots = Line.objects.values_list('calculation_snapshot', flat=True)
-    assert all(isinstance(value['cycle_start'], str) for value in snapshots)
-    repeated = controller.post(request('post', {**data, 'confirm': '1', 'preview_token': token}), contract.pk)
-    assert repeated.status_code == 200
-    assert Line.objects.count() == 3
-    assert '重新确认' in repeated.content.decode()
-    try:
-        controller.post(request('post', {**data, 'confirm': '1', 'preview_token': token}, allowed=False), contract.pk)
-    except PermissionDenied:
-        pass
-    else:
-        raise AssertionError('Missing generation permission must be rejected')
-    # A changed price invalidates a preview before any write.
-    changed = {**data, 'quarter': 3}
-    form = calendar_form(changed)
-    assert form.is_valid()
+    with transaction.atomic():
+        result = persist(contract, preview, 'draft')
+    assert result['created_lines'] == 3
     fresh = select_generation_range(load(contract, year), form.cleaned_data['start'], form.cleaned_data['end'])
-    stale = signing.dumps(namespace['_generation_scope'](contract, form.cleaned_data, fresh), salt='revenue-generation')
-    rule.unit_price = Decimal('200')
-    rule.save()
-    response = controller.post(request('post', {**changed, 'confirm': '1', 'preview_token': stale}), contract.pk)
-    assert response.status_code == 200
-    assert Line.objects.count() == 3
-    current = select_generation_range(load(contract, year), form.cleaned_data['start'], form.cleaned_data['end'])
-    with patch('django.core.signing.time.time', return_value=0):
-        expired = signing.dumps(namespace['_generation_scope'](contract, form.cleaned_data, current),
-                                salt='revenue-generation')
-    controller.post(request('post', {**changed, 'confirm': '1', 'preview_token': expired}), contract.pk)
-    assert Line.objects.count() == 3
+    assert fresh['create_count'] == 0
 
     # A second source with matching dates appends to the existing draft bill.
     extra_line = ContractLine.objects.create(

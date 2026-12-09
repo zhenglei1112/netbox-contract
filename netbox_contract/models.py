@@ -1338,7 +1338,7 @@ class RevenueReceivableBill(ContractBaseModel):
                 if RevenueReceiptAllocation.objects.filter(receivable_line_id__in=line_ids, status='active').exists():
                     raise ValidationError(_('该账单存在有效的回款分配，无法作废。'))
                 super().save(*args, **kwargs)
-                RevenueReceivableLine.objects.filter(bill=self, status='active').update(status='canceled')
+                RevenueReceivableLine.objects.filter(bill=self, status='active').update(status='canceled', generation_paused=True)
                 return
         super().save(*args, **kwargs)
         if self.confirm_status == 'canceled':
@@ -1352,6 +1352,8 @@ class RevenueReceivableBill(ContractBaseModel):
 
 
 class RevenueReceivableLine(ContractBaseModel):
+    review_history = models.JSONField(default=list, editable=False)
+    generation_paused = models.BooleanField(default=False, editable=False)
     bill = models.ForeignKey(RevenueReceivableBill, on_delete=models.CASCADE, related_name='lines', verbose_name=_('应收账单'))
     contract_line = models.ForeignKey(RevenueContractLine, on_delete=models.PROTECT, related_name='receivable_lines', verbose_name=_('合同项'))
     billing_rule = models.ForeignKey(RevenueBillingRule, on_delete=models.PROTECT, related_name='receivable_lines', verbose_name=_('计费规则'))

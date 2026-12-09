@@ -809,6 +809,12 @@ class RevenueModelForm(NetBoxModelForm):
                 ]))
                 field.widget.attrs['placeholder'] = '年-月-日'
 
+    def clean(self):
+        data = super().clean()
+        if not self.instance.pk and self.instance._meta.model_name in ('revenuereceivablebill', 'revenuereceivableline'):
+            raise forms.ValidationError('应收由系统自动生成，请在合同中核对账单。')
+        return data
+
     def _localize_framework_labels(self):
         changelog_field = self.fields.get('changelog_message')
         if changelog_field is not None:

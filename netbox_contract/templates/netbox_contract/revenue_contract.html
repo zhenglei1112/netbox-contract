@@ -27,8 +27,7 @@
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenueorder_add' %}?contract={{ object.pk }}&return_url={{ request.path }}"><i class="mdi mdi-clipboard-text-outline me-1"></i> 下达订单/开工单</a></li>
           {% endif %}
           <li><hr class="dropdown-divider"></li>
-          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}"><i class="mdi mdi-calculator me-1"></i> 批量生成应收 (向导)</a></li>
-          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable"><i class="mdi mdi-receipt-text-outline me-1"></i> 手工新增应收账单</a></li>
+          <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_review' pk=object.pk %}"><i class="mdi mdi-calculator me-1"></i> 核对账单</a></li>
           {% if perms.netbox_contract.add_revenueinvoice and perms.netbox_contract.add_revenueinvoiceline and perms.netbox_contract.add_revenueinvoicemapping %}
           <li><a class="dropdown-item" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?mode=new&return_url={{ request.get_full_path|urlencode }}%23contract-invoice"><i class="mdi mdi-file-document-edit-outline me-1"></i> 新建并关联发票</a></li>{% endif %}
           {% if perms.netbox_contract.add_revenuereceipt and perms.netbox_contract.add_revenuereceiptallocation %}
@@ -514,8 +513,8 @@
           <div>
             <h6 class="card-title mb-0">应收批次与出账预测 ({{ ws.forecast_batches|length }})</h6>
           </div>
-          <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
-            <i class="mdi mdi-calculator"></i> 出账预览与生成
+          <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_review' pk=object.pk %}">
+            <i class="mdi mdi-calculator"></i> 核对账单
           </a>
         </div>
         <div class="table-responsive">
@@ -649,12 +648,10 @@
         <div class="d-flex justify-content-between align-items-center mb-2">
           <h5 class="revenue-section-title mb-0">按应收账单组织 ({{ ws.receivable_bill_groups|length }})</h5>
           <div class="d-flex gap-2">
-            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_generate_receivables' pk=object.pk %}">
-              <i class="mdi mdi-calculator"></i> 批量生成
+            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_review' pk=object.pk %}">
+              <i class="mdi mdi-calculator"></i> 核对账单
             </a>
-            <a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuereceivablebill_add' %}?contract={{ object.pk }}&customer={{ object.customer_id }}&return_url={{ request.path }}%23contract-receivable">
-              <i class="mdi mdi-plus-thick"></i> 新增账单
-            </a>
+
           </div>
         </div>
         <div class="table-responsive">

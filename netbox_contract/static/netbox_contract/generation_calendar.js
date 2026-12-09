@@ -17,8 +17,6 @@
     controller = new AbortController();
     root.setAttribute('aria-busy', 'true');
     error.classList.add('d-none');
-    const confirm = root.querySelector('[data-calendar-confirm]');
-    confirm.disabled = true;
     try {
       const response = await fetch(`${root.dataset.url}?${params}`, {
         signal: controller.signal, headers: {'Accept': 'application/json'},
@@ -56,13 +54,6 @@
     } else if (reload) {
       event.preventDefault();
       refresh();
-    }
-  });
-  root.addEventListener('submit', event => {
-    const submit = event.submitter;
-    if (submit && submit.matches('[data-calendar-confirm]')) {
-      if (root.getAttribute('aria-busy') === 'true') event.preventDefault();
-      else root.setAttribute('aria-busy', 'true');
     }
   });
 })();

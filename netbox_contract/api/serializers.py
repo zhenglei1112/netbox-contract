@@ -466,6 +466,8 @@ class RevenueEngineeringValidationMixin:
         from django.core.exceptions import ValidationError as DjangoValidationError
         from ..services.revenue_pricing_state import GUARDED_MODELS
         model = self.Meta.model
+        if self.instance is None and model.__name__ in ('RevenueReceivableBill', 'RevenueReceivableLine'):
+            raise serializers.ValidationError('应收由系统自动生成，请在合同中核对账单。')
         if model.__name__ in GUARDED_MODELS:
             candidate = copy(self.instance) if self.instance else model()
             if self.instance:

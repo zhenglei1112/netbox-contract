@@ -1,0 +1,12 @@
+<button class="btn btn-sm btn-outline-{{ color }}" data-bs-toggle="modal" data-bs-target="#{{ action }}-{{ bill.pk }}">{{ label }}</button>
+<div class="modal fade" id="{{ action }}-{{ bill.pk }}" tabindex="-1" aria-labelledby="title-{{ action }}-{{ bill.pk }}">
+  <div class="modal-dialog"><form method="post" class="modal-content">{% csrf_token %}
+    <div class="modal-header"><h2 class="modal-title h5" id="title-{{ action }}-{{ bill.pk }}">{{ label }}</h2></div>
+    <div class="modal-body">{{ bill.bill_code }} · {{ bill.net_amount }}
+      {% if action == 'cancel' %}<p class="mb-0">作废后暂停这些明细的自动出账，可在已作废页重新出账。</p>{% endif %}
+      {% if action == 'reopen' %}<p class="mb-0">重新生成仍适用且已到期的批次。当前规则已不适用的原批次将结束暂停。</p>{% endif %}
+      <input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="bill" value="{{ bill.pk }}"><input type="hidden" name="version" value="{{ version }}">
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button><button class="btn btn-{{ color }}">{{ label }}</button></div>
+  </form></div>
+</div>

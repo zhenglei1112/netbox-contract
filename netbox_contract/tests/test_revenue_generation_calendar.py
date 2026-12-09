@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from netbox_contract.services.revenue_generation_calendar import (
-    build_generation_calendar, generation_fingerprint, select_generation_range,
+    build_generation_calendar, select_generation_range,
 )
 
 
@@ -140,15 +140,13 @@ def test_empty_month_and_inactive_rule_have_no_receivables():
     assert all(month['ready_count'] + month['pending_count'] == 0 for month in data['months'])
 
 
-def test_fingerprint_changes_for_money_dates_and_candidates():
-    original = generation_fingerprint(selected(calendar()))
-    assert original == generation_fingerprint(selected(calendar()))
-    assert original != generation_fingerprint(selected(calendar(billing_rule(unit_price=Decimal('101')))))
-    assert original != generation_fingerprint(selected(calendar(billing_rule(bill_generation_day=16))))
-    assert original != generation_fingerprint(selected(calendar(), 1, 3))
-
-
 def test_controller_and_persistence_against_isolated_database():
     script = Path(__file__).resolve().parents[2] / 'testing/check_generation_calendar.py'
+    result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_automatic_billing_and_draft_review():
+    script = Path(__file__).resolve().parents[2] / 'testing/check_revenue_review.py'
     result = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

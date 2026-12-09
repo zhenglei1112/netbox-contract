@@ -1,9 +1,8 @@
 {% load humanize revenue_status %}
-<form method="post" id="generation-calendar-form">
-  {% csrf_token %}
+<form method="get" id="generation-calendar-form">
   <input type="hidden" name="month" value="{{ selection.month|default:selection.start.month }}">
   <input type="hidden" name="quarter" value="{{ selection.quarter|default:1 }}">
-  <input type="hidden" name="preview_token" value="{{ preview_token }}">
+
   {% if calendar_error %}<div class="alert alert-warning" role="alert">{{ calendar_error }}</div>{% endif %}
   <div class="card mb-3">
     <div class="card-body">
@@ -80,18 +79,7 @@
       </div>
     </div>
     <div class="card-footer d-flex flex-wrap align-items-end justify-content-between gap-3">
-      <div class="generation-status">
-        <label class="form-label" for="generation-status">生成状态 <span class="text-danger">*</span></label>
-        <select class="form-select form-select-sm no-ts" name="confirm_status" id="generation-status" data-calendar-change>
-          <option value="draft"{% if selection.confirm_status == 'draft' %} selected{% endif %}>草稿</option>
-          <option value="confirmed"{% if selection.confirm_status == 'confirmed' %} selected{% endif %}>已确认</option>
-        </select>
-      </div>
-      <div class="text-end">
-        {% if not can_generate %}<div class="small text-danger mb-2">没有生成应收所需的新增权限。</div>{% endif %}
-        <button type="submit" formmethod="get" class="btn btn-sm btn-outline-secondary" data-calendar-refresh>刷新预览</button>
-        <button type="submit" name="confirm" value="1" class="btn btn-sm btn-primary" data-calendar-confirm{% if not preview.create_count or not can_generate %} disabled{% endif %}>确认生成 {{ preview.create_count }} 条</button>
-      </div>
+      <button type="submit" class="btn btn-sm btn-outline-secondary" data-calendar-refresh>刷新预览</button>
     </div>
   </div>
   <details class="card">

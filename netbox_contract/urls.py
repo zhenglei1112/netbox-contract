@@ -2,6 +2,8 @@ from django.urls import include, path
 from netbox.views.generic import ObjectChangeLogView
 from utilities.urls import get_model_urls
 
+from django.views.generic import RedirectView
+from .review_views import ReviewView
 from . import models, views
 from .contract_order_filters import ContractPaymentOrdersView
 
@@ -341,7 +343,9 @@ urlpatterns += [
     path('revenue/projects/edit/', views.RevenueProjectBulkEditView.as_view(), name='revenueproject_bulk_edit'),
     path('revenue/projects/rename/', views.RevenueProjectBulkRenameView.as_view(), name='revenueproject_bulk_rename'),
     path('revenue/receivables/overview/', views.RevenueReceivableOverviewView.as_view(), name='revenuereceivable_overview'),
-    path('revenue/contracts/<int:pk>/generate-receivables/', views.RevenueContractGenerateReceivablesView.as_view(), name='revenuecontract_generate_receivables'),
+    path('revenue/contracts/<int:pk>/generate-receivables/', RedirectView.as_view(pattern_name='plugins:netbox_contract:revenuecontract_review'), name='revenuecontract_generate_receivables'),
+    path('revenue/contracts/<int:pk>/review/', ReviewView.as_view(), name='revenuecontract_review'),
+    path('revenue/contracts/<int:pk>/billing-calendar/', views.RevenueContractGenerateReceivablesView.as_view(), name='revenuecontract_billing_calendar'),
     path('revenue/contracts/<int:pk>/settlement/<str:kind>/', views.RevenueContractSettlementView.as_view(), name='revenuecontract_settlement'),
     path('revenue/contracts/<int:pk>/events/export/', views.RevenueContractEventExportView.as_view(), name='revenuecontract_event_export'),
     path('revenue/contracts/<int:pk>/visual/', views.RevenueContractVisualView.as_view(), name='revenuecontract_visual'),

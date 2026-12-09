@@ -33,7 +33,7 @@ def test_revenue_contract_hides_receivable_plan_primary_actions():
     assert '计划—当前—实际三线' not in template
     assert 'receivable-plan-tracks' not in template
     assert 'revenuereceivableplan_add' not in template
-    assert '生成应收' in template
+    assert '核对账单' in template
 
 
 def test_revenue_navigation_hides_plan_and_version_entries():

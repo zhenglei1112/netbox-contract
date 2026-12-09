@@ -9,7 +9,6 @@ from django.apps import apps
 from django.contrib import messages
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
-from django.core import signing
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, ValidationError
 from django.db import transaction
@@ -36,7 +35,7 @@ from .settlement_views import RevenueContractSettlementView
 from .services.revenue_events import build_revenue_event_rows, summarize_revenue_events
 from .services.revenue_generation import build_receivable_generation_preview, calculate_receivable_batches
 from .services.revenue_generation_calendar import (
-    build_generation_calendar, generation_fingerprint, select_generation_range,
+    build_generation_calendar, select_generation_range,
 )
 from .services.revenue_timeline import build_revenue_timeline
 from .services.revenue_view_filters import (
@@ -1011,8 +1010,7 @@ def preview_receivables_for_contract(contract, billing_period):
     )
     existing_lines = list(plugin_models.RevenueReceivableLine.objects.filter(
         bill__contract=contract,
-        status='active',
-    ).exclude(bill__confirm_status='canceled').select_related('bill'))
+    ).select_related('bill'))
     preview = build_receivable_generation_preview(
         contract_lines,
         billing_rules,
@@ -1081,12 +1079,19 @@ def _persist_receivable_preview(locked_contract, preview, confirm_status, billin
         else:
             rec_str = rec_date.strftime('%Y%m%d') if rec_date else 'nodate'
             due_str = due_date.strftime('%Y%m%d') if due_date else 'nodate'
-            code_prefix = f"{locked_contract.contract_code}-{billing_period}-{rec_str}-{due_str}"
+            period_suffix = f"{billing_period}-{rec_str}-{due_str}"
+            max_length = plugin_models.RevenueReceivableBill._meta.get_field('bill_code').max_length
+            code_prefix = f"{locked_contract.contract_code}-{period_suffix}"
+            if len(code_prefix) + 3 > max_length:
+                code_prefix = f"AR-{locked_contract.pk}-{period_suffix}"
             existing_seqs = plugin_models.RevenueReceivableBill.objects.filter(
                 contract=locked_contract,
                 bill_code__startswith=code_prefix,
             ).count()
             bill_code = f"{code_prefix}-{existing_seqs + 1:02d}"
+            while plugin_models.RevenueReceivableBill.objects.filter(bill_code=bill_code).exists():
+                existing_seqs += 1
+                bill_code = f"{code_prefix}-{existing_seqs + 1:02d}"
 
             bill = plugin_models.RevenueReceivableBill.objects.create(
                 bill_code=bill_code,
@@ -1198,27 +1203,14 @@ def _load_generation_calendar(contract, year):
         contract_line__in=lines, status='effective', is_active=True,
     ).select_related('contract_line__contract'))
     existing = list(plugin_models.RevenueReceivableLine.objects.filter(
-        bill__contract=contract, status='active',
+        bill__contract=contract,
     ).select_related('bill', 'contract_line__contract', 'billing_rule__contract_line__contract'))
     return build_generation_calendar(lines, rules, existing, year, today=timezone.localdate())
-
-
-def _generation_scope(contract, data, preview):
-    return {
-        'contract': contract.pk, 'start': str(data['start']), 'end': str(data['end']),
-        'confirm_status': data['confirm_status'], 'fingerprint': generation_fingerprint(preview),
-    }
 
 
 class RevenueContractGenerateReceivablesView(View):
     template_name = 'netbox_contract/revenue_generate_receivables.html'
     partial_name = 'netbox_contract/inc/revenue_generation_calendar.html'
-    generation_permissions = (
-        'netbox_contract.add_revenuereceivablebill',
-        'netbox_contract.add_revenuereceivableline',
-        'netbox_contract.add_revenuebillingsegment',
-    )
-
     def get_contract(self, request, pk):
         if not request.user.has_perm('netbox_contract.view_revenuecontract'):
             raise PermissionDenied
@@ -1240,8 +1232,6 @@ class RevenueContractGenerateReceivablesView(View):
             'object': contract, 'calendar': calendar, 'preview': preview, 'selection': data,
             'previous_year': data['year'] - 1, 'next_year': data['year'] + 1,
             'calendar_error': error,
-            'can_generate': request.user.has_perms(self.generation_permissions),
-            'preview_token': signing.dumps(_generation_scope(contract, data, preview), salt='revenue-generation'),
         }
         if request.GET.get('format') == 'calendar':
             return JsonResponse({'html': render_to_string(self.partial_name, context, request)}, status=status)
@@ -1268,42 +1258,6 @@ class RevenueContractGenerateReceivablesView(View):
             fallback.is_valid()
             return self.calendar_response(request, contract, fallback.cleaned_data, error='请选择有效年份、月份或季度。')
         return self.calendar_response(request, contract, form.cleaned_data)
-
-    def post(self, request, pk):
-        contract = self.get_contract(request, pk)
-        if not request.user.has_perms(self.generation_permissions):
-            raise PermissionDenied
-        form = forms.RevenueGenerationCalendarForm(request.POST)
-        if not form.is_valid():
-            messages.error(request, '生成范围无效，请重新选择年份、月份或季度。')
-            return redirect(request.path)
-        data = form.cleaned_data
-        if request.POST.get('confirm') != '1':
-            return self.calendar_response(request, contract, data)
-        with transaction.atomic():
-            contract = plugin_models.RevenueContract.objects.select_for_update().get(pk=contract.pk)
-            calendar = _load_generation_calendar(contract, data['year'])
-            preview = select_generation_range(calendar, data['start'], data['end'])
-            try:
-                scope = signing.loads(request.POST.get('preview_token', ''), salt='revenue-generation', max_age=3600)
-            except signing.BadSignature:
-                scope = None
-            if scope != _generation_scope(contract, data, preview):
-                return self.calendar_response(
-                    request, contract, data, calendar=calendar,
-                    error='预览已过期或应收数据发生变化，请核对最新预览后重新确认。',
-                )
-            try:
-                with transaction.atomic():
-                    result = _persist_receivable_preview(contract, preview, data['confirm_status'])
-            except ValidationError as exc:
-                return self.calendar_response(request, contract, data,
-                    error='；'.join(exc.messages), status=400)
-        messages.success(request, f"已生成应收明细 {result['created_lines']} 条，金额 {preview['create_total']:.2f}。")
-        query = {key: data[key] for key in ('range_type', 'year', 'confirm_status', 'month', 'quarter') if data.get(key)}
-        return redirect(f'{request.path}?{urlencode(query)}')
-
-
 
 def _money_percent(numerator, denominator):
     if not denominator:
@@ -2766,14 +2720,14 @@ def _build_revenue_portfolio_context(contract_queryset, coordination_status=None
         billing_rules,
         existing_lines=list(plugin_models.RevenueReceivableLine.objects.filter(
             bill__contract__in=contract_queryset,
-            bill__confirm_status__in=('draft', 'confirmed'),
-            status='active',
+        ).filter(
+            Q(bill__confirm_status__in=('draft', 'confirmed'), status='active') | Q(generation_paused=True),
         ).select_related('bill')),
     )
     forecast_batches = [
         b for b in batches
         if b.schedule_state not in ('draft', 'confirmed')
-        and b.skip_reason_code not in ('receivable_outside_validity', 'receivable_outside_period')
+        and b.skip_reason_code not in ('paused', 'receivable_outside_validity', 'receivable_outside_period')
     ]
     return {
         'revenue_fiscal': fiscal,

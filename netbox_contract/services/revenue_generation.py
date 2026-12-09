@@ -491,6 +491,12 @@ def calculate_receivable_batches(
             batch for batch in batches
             if batch.receivable_date is None or receivable_start <= batch.receivable_date <= receivable_end
         ]
+    paused = {_value(row, 'idempotent_key') for row in existing_lines if _value(row, 'generation_paused', False)}
+    for batch in batches:
+        if batch.idempotent_key in paused and batch.skip_reason_code != 'already_exists':
+            batch.can_generate = False
+            batch.skip_reason_code = 'paused'
+            batch.skip_reason = '已作废，等待人工重新出账'
     return batches
 
 

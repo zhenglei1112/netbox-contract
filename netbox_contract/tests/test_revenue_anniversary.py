@@ -14,7 +14,7 @@ from netbox_contract.services.revenue_generation import (
     calculate_receivable_batches,
 )
 from netbox_contract.services.revenue_generation_calendar import (
-    build_generation_calendar, generation_fingerprint, select_generation_range,
+    build_generation_calendar, select_generation_range,
 )
 from netbox_contract.services.revenue_timeline import build_rule_projection_nodes
 from netbox_contract.services.revenue_views import _anniversary_plan
@@ -172,7 +172,7 @@ def test_first_prepay_floor_does_not_shift_later_cycles():
     assert any(b.canonical_cycle_start == date(2026, 7, 15) for b in result)
 
 
-def test_calendar_preview_idempotency_snapshots_and_fingerprint():
+def test_calendar_preview_idempotency_and_snapshots():
     service, billing = line(), rule()
     original = build_receivable_generation_preview([service], [billing], '2026-01')['batches'][0]
     data = build_generation_calendar([service], [billing], [], 2026, today=date(2026, 12, 31))
@@ -185,7 +185,7 @@ def test_calendar_preview_idempotency_snapshots_and_fingerprint():
     assert repeated.skip_reason_code == 'already_exists'
     changed = build_generation_calendar([service], [rule(valid_from=date(2026, 1, 16))], [], 2026)
     changed_march = select_generation_range(changed, date(2026, 3, 1), date(2026, 3, 31))
-    assert generation_fingerprint(changed_march) != generation_fingerprint(march)
+    assert changed_march['rows'][0]['idempotent_key'] != march['rows'][0]['idempotent_key']
 
 
 def test_timeline_and_plan_months_share_generation_dates_and_money():

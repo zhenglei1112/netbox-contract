@@ -119,7 +119,7 @@ assert m.RevenueReceipt.objects.filter(bank_flow_no='REGISTER-ONLY').count() == 
 c3, line3 = fixture('DRAFT')
 line3.bill.refresh_from_db()  # Fetch aggregate totals before saving its confirmation state.
 line3.bill.confirm_status = 'draft'
-line3.bill.save()
+type(line3.bill).objects.filter(pk=line3.bill_id).update(confirm_status='draft')  # Seed a draft for settlement checks.
 rejected(lambda: perform(c3, receipt(c3, 'DRAFT-FLOW'), 'receipt', 'draft', [
     {'receivable_line': line3, 'amount': D('1')}]))
 print('PASS: register-only replay and draft bill rejection')

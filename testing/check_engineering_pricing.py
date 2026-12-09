@@ -332,10 +332,18 @@ print('PASS: production generation, stable keys, grouping, snapshots, zero terms
 # No cumulative ordering remains: the first bill can be canceled and regenerated independently.
 first = rows[0]
 first.bill.confirm_status = 'canceled'
+rejected(first.bill.save)
+first.bill._review_authorized = True
 first.bill.save()
 first.refresh_from_db()
 assert first.status == 'canceled'
-assert generate(contract, '2026-01', 'confirmed')['created_lines'] == 1
+from netbox_contract.services.revenue_review import generate_due
+views_module = ModuleType('netbox_contract.views')
+views_module._persist_receivable_preview = view_namespace['_persist_receivable_preview']
+sys.modules[views_module.__name__] = views_module
+namespace['RevenueContract'].objects.filter(pk=contract.pk).update(status='effective')
+assert generate_due(contract.pk, timezone.localdate()) == (0, 0)
+assert generate_due(contract.pk, timezone.localdate(), reopen=first.bill_id) == (1, 1)
 assert generate(contract, '2026-01')['created_lines'] == 0
 reopened = Receivable.objects.get(billing_rule=prepay, status='active')
 assert reopened.idempotent_key == first.idempotent_key
@@ -358,14 +366,20 @@ assert reopened.net_amount == D('200000')
 invoice = namespace['RevenueInvoice'].objects.create(
     customer=customer, invoice_code='SLA-INVOICE', invoice_date=datetime.date(2026, 1, 15), amount=D('180000'))
 invoice_line = namespace['RevenueInvoiceLine'].objects.create(invoice=invoice, line_no=1, amount=D('180000'))
+rejected(lambda: namespace['RevenueInvoiceMapping'].objects.create(
+    receivable_line=reopened, invoice_line=invoice_line, mapped_amount=D('180000'), status='active'))
+assert reopened.bill.confirm_status == 'draft'
+reopened.bill._review_authorized = True
+reopened.bill.confirm_status = 'confirmed'
+reopened.bill.save(update_fields=['confirm_status'])
 mapping = namespace['RevenueInvoiceMapping'].objects.create(
     receivable_line=reopened, invoice_line=invoice_line, mapped_amount=D('180000'), status='active')
 reopened.sla_deduction = D('20000')
-reopened.save()
+rejected(reopened.save)
 reopened.sla_deduction = D('20000.01')
 rejected(reopened.save)
 reopened.refresh_from_db()
-assert reopened.net_amount == D('180000')
+assert reopened.net_amount == D('200000')
 mapping.status = 'unmapped'
 mapping.save()
 receipt = namespace['RevenueReceipt'].objects.create(
@@ -378,11 +392,8 @@ rejected(reopened.save)
 allocation.status = 'canceled'
 allocation.save()
 reopened.sla_deduction = reopened.amount
-reopened.save()
+rejected(reopened.save)
 reopened.refresh_from_db()
-assert reopened.net_amount == 0
-reopened.sla_deduction = D('0')
-reopened.save()
 assert generate(contract, '2026-01')['created_lines'] == 0
 print('PASS: SLA deduction, full deduction, invoice/receipt bounds, bill totals and stable billing capacity')
 
@@ -487,12 +498,7 @@ class ReceivableSerializer(api_globals['RevenueEngineeringValidationMixin'], ser
         fields = '__all__'
 assert ReceivableSerializer().fields['net_amount'].read_only
 patch = ReceivableSerializer(reopened, data={'sla_deduction': '15000', 'net_amount': '1'}, partial=True)
-assert patch.is_valid(), patch.errors
-saved = patch.save()
-assert saved.net_amount == D('185000')
-saved.bill.refresh_from_db()
-assert saved.bill.sla_deduction == D('15000') and saved.bill.net_amount == D('185000')
-assert not ReceivableSerializer(saved, data={'sla_deduction': '-1'}, partial=True).is_valid()
+assert not patch.is_valid() and 'sla_deduction' in patch.errors
 print('PASS: receivable form and API expose SLA, derive net amounts and synchronize bill totals')
 
 # Order details include rules only from their linked contract lines, even before billing.

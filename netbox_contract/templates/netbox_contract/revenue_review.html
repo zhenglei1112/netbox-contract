@@ -1,0 +1,61 @@
+{% extends 'base/layout.html' %}
+{% load l10n tz %}
+{% block title %}核对账单 · {{ object }}{% endblock %}
+{% block content %}
+<style>
+html:has(.revenue-review) { scrollbar-gutter: stable; }
+@supports (scrollbar-gutter: stable) {
+  html:has(.revenue-review) body.modal-open, .revenue-review .modal { padding-right: 0 !important; }
+}
+.revenue-review .modal { scrollbar-gutter: stable; }
+</style>
+<div class="revenue-review">
+<div class="d-flex align-items-center flex-wrap gap-3 mb-3">
+  <h1 class="h2 mb-0">核对账单 · {{ object }}</h1>
+  <a href="{% url 'plugins:netbox_contract:revenuecontract_billing_calendar' pk=object.pk %}">出账日历</a>
+  <a href="{{ object.get_absolute_url }}">返回合同</a>
+</div>
+<nav class="nav nav-tabs mb-3">
+  <a class="nav-link {% if status == 'draft' %}active{% endif %}" href="?status=draft">待核对</a>
+  <a class="nav-link {% if status == 'confirmed' %}active{% endif %}" href="?status=confirmed">已确认</a>
+  <a class="nav-link {% if status == 'canceled' %}active{% endif %}" href="?status=canceled">已作废</a>
+</nav>
+{% for bill, lines, version, paused, editable in groups %}
+<section class="card mb-3">
+  <div class="card-header d-flex flex-wrap gap-3"><strong>{{ bill.bill_code }}</strong><span>应收净额 {{ bill.net_amount }}</span></div>
+  <div class="table-responsive"><table class="table table-sm mb-0">
+    <thead><tr><th>合同项</th><th>计费口径</th><th>金额</th><th>应收日</th><th>到期日</th><th></th></tr></thead>
+    <tbody>{% for line in lines %}
+      <tr><td rowspan="2">{{ line.contract_line }}</td><td>系统计算</td><td>{{ line.original.amount }}</td><td>{{ line.original.receivable_date }}</td><td>{{ line.original.due_date }}</td><td></td></tr>
+      <tr><td>本期</td><td>{{ line.amount }}{% if line.sla_deduction %}<div class="text-muted small">SLA 扣款 {{ line.sla_deduction }} · 净额 {{ line.net_amount }}</div>{% endif %}</td><td>{{ line.receivable_date|date:'Y-m-d' }}</td><td>{{ line.due_date|date:'Y-m-d' }}</td>
+      <td>{% if status == 'draft' and editable %}<button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#correct-{{ line.pk }}">修正</button>{% endif %}</td></tr>
+      {% if line.display_history %}<tr><td colspan="6"><details><summary>修正记录</summary>{% for entry in line.display_history %}<p>{{ entry.timestamp|localtime|date:'Y-m-d H:i:s' }} · {{ entry.user }} · {{ entry.reason }}<br>{{ entry.before.amount }} → {{ entry.after.amount }}，应收日 {{ entry.before.receivable_date }} → {{ entry.after.receivable_date }}，到期日 {{ entry.before.due_date }} → {{ entry.after.due_date }}</p>{% endfor %}</details></td></tr>{% endif %}
+    {% endfor %}</tbody>
+  </table></div>
+  {% if editable %}
+  <div class="card-footer d-flex gap-2">
+    {% if status == 'draft' %}{% include 'netbox_contract/inc/review_action.html' with action='confirm' label='确认账单' color='primary' %}{% endif %}
+    {% if status != 'canceled' %}{% include 'netbox_contract/inc/review_action.html' with action='cancel' label='作废账单' color='danger' %}{% elif paused %}{% include 'netbox_contract/inc/review_action.html' with action='reopen' label='重新出账' color='primary' %}{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% if status == 'draft' and editable %}
+{% for line in lines %}
+<div id="correct-{{ line.pk }}" class="modal fade" tabindex="-1" aria-labelledby="title-{{ line.pk }}">
+  <div class="modal-dialog"><form class="modal-content" method="post">{% csrf_token %}
+    <div class="modal-header"><h2 class="modal-title h5" id="title-{{ line.pk }}">修正本期 · {{ line.contract_line }}</h2></div>
+    <div class="modal-body">
+      <input type="hidden" name="action" value="correct"><input type="hidden" name="bill" value="{{ bill.pk }}"><input type="hidden" name="line" value="{{ line.pk }}"><input type="hidden" name="version" value="{{ version }}">
+      <label class="form-label d-block">本期金额<input class="form-control" name="amount" type="number" min="0" step="0.01" required value="{{ line.amount|unlocalize }}"></label>
+      <label class="form-label d-block">应收日<input class="form-control" name="receivable_date" type="date" required value="{{ line.receivable_date|date:'Y-m-d' }}"></label>
+      <label class="form-label d-block">到期日<input class="form-control" name="due_date" type="date" required value="{{ line.due_date|date:'Y-m-d' }}"></label>
+      <label class="form-label d-block">修正原因<textarea class="form-control" name="reason" maxlength="500" required></textarea></label>
+    </div>
+    <div class="modal-footer"><button class="btn btn-secondary" type="button" data-bs-dismiss="modal">取消</button><button class="btn btn-primary">保存修正</button></div>
+  </form></div>
+</div>
+{% endfor %}
+{% endif %}
+{% empty %}<p>当前状态下没有账单。</p>{% endfor %}
+</div>
+{% endblock %}

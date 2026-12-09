@@ -22,6 +22,7 @@ class ContractsConfig(PluginConfig):
 
     def ready(self):
         super().ready()
+        from . import jobs  # noqa: F401 - register the hourly NetBox system job
         from django.db.models.signals import pre_delete
         from .services.revenue_pricing_state import protect_deletion
         pre_delete.connect(protect_deletion, dispatch_uid='netbox_contract.pricing_delete_guard')

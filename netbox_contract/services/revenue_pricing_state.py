@@ -71,8 +71,8 @@ def prepare_receivable_amounts(instance, old=None):
             raise ValidationError({'sla_deduction': '请在应收明细填写SLA扣款，账单自动汇总。'})
         return
     if old and old.sla_deduction != deduction:
-        if old.status != 'active' or old.bill.confirm_status == 'canceled':
-            raise ValidationError({'sla_deduction': '已作废应收不能修改SLA扣款。'})
+        if old.status != 'active' or old.bill.confirm_status != 'draft':
+            raise ValidationError({'sla_deduction': '仅待核对草稿可修改 SLA 扣款。'})
     if instance.pk:
         mapped = (instance.invoice_mappings.filter(status='active')
                   .aggregate(total=Sum('mapped_amount'))['total'] or ZERO)
@@ -82,13 +82,21 @@ def prepare_receivable_amounts(instance, old=None):
             raise ValidationError({'sla_deduction': '扣款后净额不能小于有效开票映射或回款分配金额。'})
 
 
-def recompute_bill_totals(bill_id):
+def recompute_bill_totals(bill_id, *, audit=False):
     totals = models().RevenueReceivableLine.objects.filter(bill_id=bill_id, status='active').aggregate(
         amount=Sum('amount'), sla_deduction=Sum('sla_deduction'), net_amount=Sum('net_amount'),
     )
-    models().RevenueReceivableBill.objects.filter(pk=bill_id).update(
-        **{key: total or ZERO for key, total in totals.items()}
-    )
+    totals = {key: total or ZERO for key, total in totals.items()}
+    bills = models().RevenueReceivableBill.objects.filter(pk=bill_id)
+    if audit:
+        bill = bills.get()
+        if hasattr(bill, 'snapshot'):
+            bill.snapshot()
+        for name, total in totals.items():
+            setattr(bill, name, total)
+        bill.save(update_fields=[*totals, 'last_updated'])
+    else:
+        bills.update(**totals)
 
 
 def stage_batches(line, *, candidate=None):
@@ -170,6 +178,8 @@ def validate_instance(instance):
             raise ValidationError('同一合同项不能混用周期性和阶段性收费。')
     elif name == 'RevenueReceivableBill':
         engineering = old and old.lines.filter(contract_line__pricing_mode__in=('fixed', 'unit')).exists()
+        if old and old.confirm_status != instance.confirm_status and not getattr(instance, '_review_authorized', False):
+            raise ValidationError('请在核对账单页面执行状态变更。')
         if engineering and _changed(
             instance, old, ('contract_id', 'customer_id', 'billing_period', 'receivable_date', 'due_date')
         ):
@@ -180,7 +190,7 @@ def validate_instance(instance):
             )
             if any(getattr(instance, key) != (total or ZERO) for key, total in totals.items()):
                 raise ValidationError('工程账单金额必须与有效应收明细汇总一致。')
-        if engineering and old.confirm_status == 'canceled' and instance.confirm_status != 'canceled':
+        if old and old.confirm_status == 'canceled' and instance.confirm_status != 'canceled':
             raise ValidationError('已作废账单不能恢复，请重新生成。')
     elif name == 'RevenueReceivableLine':
         if (
@@ -195,20 +205,25 @@ def validate_instance(instance):
             instance,
             old,
             (
-                'bill_id',
                 'contract_line_id',
                 'billing_rule_id',
-                'amount',
                 'idempotent_key',
                 'status',
                 'calculation_snapshot',
-                'receivable_date',
-                'due_date',
+                'generation_paused',
                 'start_date',
                 'end_date',
             ),
         ):
             raise ValidationError('工程应收明细不可直接修改，请使用出账或账单作废流程。')
+        if _changed(instance, old, ('bill_id', 'amount', 'receivable_date', 'due_date', 'review_history')):
+            if (
+                not getattr(instance, '_review_correction', False)
+                or old.bill.confirm_status != 'draft'
+                or instance.bill.confirm_status != 'draft'
+                or instance.bill.contract_id != line.contract_id
+            ):
+                raise ValidationError('请在核对账单页面修正草稿明细。')
         if not old and instance.billing_rule.contract_line_id != line.pk:
             raise ValidationError('计费规则必须属于应收合同项。')
         if not old and instance.billing_rule.rule_type in STAGE_TYPES:
@@ -260,7 +275,7 @@ def save_guarded(instance, save):
         validate_instance(instance)
         result = save()
         if type(instance).__name__ == 'RevenueReceivableLine':
-            recompute_bill_totals(instance.bill_id)
+            recompute_bill_totals(instance.bill_id, audit=getattr(instance, '_review_correction', False))
         return result
 
 
@@ -295,6 +310,6 @@ def protect_deletion(sender, instance, **kwargs):
         if (
             name == 'RevenueReceivableLine'
 
-            and instance.status == 'active'
+            and (instance.status == 'active' or instance.generation_paused or instance.review_history)
         ):
             raise ValidationError('有效工程应收不能删除，请先作废账单。')

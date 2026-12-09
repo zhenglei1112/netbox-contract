@@ -324,7 +324,7 @@ class RevenueModelValidationTestCase(TestCase):
 
         user = get_user_model().objects.create_superuser(username='calendar-admin', password='calendar-test-only')
         self.client.force_login(user)
-        url = reverse('plugins:netbox_contract:revenuecontract_generate_receivables', args=[self.contract.pk])
+        url = reverse('plugins:netbox_contract:revenuecontract_billing_calendar', args=[self.contract.pk])
         data = {
             'range_type': 'quarter', 'year': 2026, 'month': 4, 'quarter': 2,
             'confirm_status': 'draft', **overrides,
@@ -334,57 +334,16 @@ class RevenueModelValidationTestCase(TestCase):
         return url, data, response
 
     @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
-    def test_generation_calendar_post_uses_outgoing_month_and_replays_safely(self, today):
+    def test_generation_calendar_is_read_only(self, today):
+        from django.urls import reverse
         url, data, response = self._calendar_request()
         self.assertEqual(response.context['preview']['create_count'], 3)
-        self.assertEqual(sum(month['selected'] for month in response.context['calendar']['months']), 3)
-        post = {**data, 'confirm': '1', 'preview_token': response.context['preview_token']}
         before = RevenueReceivableLine.objects.count()
-        generated = self.client.post(url, post)
-        self.assertEqual(generated.status_code, 302)
-        self.assertIn('range_type=quarter', generated.url)
-        self.assertEqual(RevenueReceivableLine.objects.count(), before + 3)
-        self.assertEqual(
-            set(RevenueReceivableBill.objects.filter(contract=self.contract).exclude(pk=self.bill.pk)
-                .values_list('billing_period', flat=True)),
-            {'2026-04', '2026-05', '2026-06'},
-        )
-        replay = self.client.post(url, post)
-        self.assertEqual(replay.status_code, 200)
-        self.assertEqual(RevenueReceivableLine.objects.count(), before + 3)
-
-    @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
-    def test_generation_calendar_rejects_changed_or_tampered_preview(self, today):
-        url, data, response = self._calendar_request()
-        before = RevenueReceivableLine.objects.count()
-        RevenueBillingRule.objects.filter(pk=self.billing_rule.pk).update(unit_price=Decimal('123'))
-        for token in (response.context['preview_token'], 'tampered'):
-            result = self.client.post(url, {**data, 'confirm': '1', 'preview_token': token})
-            self.assertEqual(result.status_code, 200)
-            self.assertContains(result, '重新确认')
-            self.assertEqual(RevenueReceivableLine.objects.count(), before)
-
-    @patch('netbox_contract.views.timezone.localdate', return_value=date(2027, 1, 1))
-    def test_generation_calendar_rolls_back_all_months_on_segment_failure(self, today):
-        url, data, response = self._calendar_request()
-        before = (RevenueReceivableBill.objects.count(), RevenueReceivableLine.objects.count(),
-                  RevenueBillingSegment.objects.count())
-        original_create = RevenueBillingSegment.objects.create
-        calls = []
-
-        def fail_second(**kwargs):
-            calls.append(kwargs)
-            if len(calls) == 2:
-                raise RuntimeError('simulated segment failure')
-            return original_create(**kwargs)
-
-        with patch.object(RevenueBillingSegment.objects, 'create', side_effect=fail_second):
-            with self.assertRaisesRegex(RuntimeError, 'simulated segment failure'):
-                self.client.post(url, {**data, 'confirm': '1', 'preview_token': response.context['preview_token']})
-        self.assertEqual(
-            (RevenueReceivableBill.objects.count(), RevenueReceivableLine.objects.count(),
-             RevenueBillingSegment.objects.count()), before,
-        )
+        self.assertEqual(self.client.post(url, data).status_code, 405)
+        legacy = reverse('plugins:netbox_contract:revenuecontract_generate_receivables', args=[self.contract.pk])
+        review = reverse('plugins:netbox_contract:revenuecontract_review', args=[self.contract.pk])
+        self.assertRedirects(self.client.post(legacy, data), review)
+        self.assertEqual(RevenueReceivableLine.objects.count(), before)
 
     def test_generation_calendar_restricts_contract_access(self):
         from django.contrib.auth import get_user_model
@@ -392,9 +351,9 @@ class RevenueModelValidationTestCase(TestCase):
 
         user = get_user_model().objects.create_user(username='calendar-no-access')
         self.client.force_login(user)
-        url = reverse('plugins:netbox_contract:revenuecontract_generate_receivables', args=[self.contract.pk])
+        url = reverse('plugins:netbox_contract:revenuecontract_billing_calendar', args=[self.contract.pk])
         self.assertEqual(self.client.get(url).status_code, 403)
-        self.assertEqual(self.client.post(url, {'confirm': '1'}).status_code, 403)
+        self.assertEqual(self.client.post(url, {'confirm': '1'}).status_code, 405)
 
     def test_invoice_requires_line_sum_to_match_header_amount(self):
         RevenueInvoiceLine.objects.create(
@@ -680,8 +639,8 @@ class RevenueModelValidationTestCase(TestCase):
         self.assertEqual(len(workspace['receipt_groups']), 1)
 
     def test_contract_context_excludes_unconfirmed_receivables_from_execution_totals(self):
-        self.bill.confirm_status = 'draft'
-        self.bill.save(update_fields=['confirm_status'])
+        RevenueReceivableBill.objects.filter(pk=self.bill.pk).update(confirm_status='draft')
+        self.bill.refresh_from_db()
 
         request = RequestFactory().get('/')
         context = views._revenue_contract_context(request, self.contract)

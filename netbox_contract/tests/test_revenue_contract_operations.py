@@ -72,10 +72,10 @@ def test_revenue_contract_template_has_in_place_operations():
 
     # 6. 验证阶段一 (P0) 财务执行闭环操作与Split Dropdown
     # 应收账单、向导与SLA扣款
-    assert 'revenuecontract_generate_receivables' in template
-    assert '批量生成应收 (向导)' in template
-    assert '手工新增应收账单' in template
-    assert 'revenuereceivablebill_add' in template
+    assert 'revenuecontract_review' in template
+    assert '核对账单' in template
+    assert '手工新增应收账单' not in template
+    assert 'revenuereceivablebill_add' not in template
     assert 'revenuereceivablebill_edit' in template
     assert 'revenuereceivablebill_delete' in template
     assert '商务协同' in template

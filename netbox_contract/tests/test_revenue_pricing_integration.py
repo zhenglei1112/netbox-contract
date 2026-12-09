@@ -4,7 +4,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 from threading import Barrier
+from types import SimpleNamespace
 from unittest import skipUnless
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -91,6 +93,26 @@ def fixtures():
 
 
 class EngineeringPricingIntegrationTestCase(TestCase):
+    def test_automatic_billing_records_failure_and_continues(self):
+        from netbox_contract import jobs
+
+        first = self.contract
+        second = RevenueContract.objects.create(
+            contract_code='ENGINEERING-RETRY', name='Retry', customer=first.customer,
+            sign_date=first.sign_date, start_date=first.start_date, status='effective',
+        )
+        runner = SimpleNamespace(job=SimpleNamespace(save=Mock()))
+        with patch.object(jobs, 'generate_due', side_effect=[ValueError('simulated failure'), (1, 2)]) as generate:
+            with self.assertLogs(jobs.__name__, level='ERROR'), self.assertRaises(RuntimeError):
+                jobs.RevenueBillingJob.run(runner)
+
+        self.assertEqual([call.args[0] for call in generate.call_args_list], [first.pk, second.pk])
+        self.assertEqual(runner.job.data, {
+            'created_bills': 1, 'created_lines': 2,
+            'failed_contracts': [{'contract': first.contract_code, 'error': 'simulated failure'}],
+        })
+        runner.job.save.assert_called_once_with(update_fields=['data'])
+
     def setUp(self):
         self.contract, self.line, self.rule = fixtures()
 
@@ -227,7 +249,8 @@ class EngineeringPricingConcurrencyTestCase(TransactionTestCase):
             try:
                 contract = RevenueContract.objects.get(pk=self.contract.pk)
                 barrier.wait(timeout=10)
-                generate_receivables_for_contract(contract, '2020-01')
+                from netbox_contract.services.revenue_review import generate_due
+                generate_due(contract.pk, date(2020, 1, 31))
             finally:
                 close_old_connections()
 
