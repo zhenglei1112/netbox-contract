@@ -5,7 +5,7 @@ const vm = require('node:vm');
 let handler;
 let requested;
 let replaced = false;
-let alerted = false;
+const notices = [];
 let sizedActions = 0;
 let reloads = 0;
 let historyPath;
@@ -31,7 +31,7 @@ const context = {
   window: {
     location: {href: 'https://netbox/contracts/1/?payment=5#faults', pathname: '/contracts/1/', reload() { reloads++; }},
     history: {state: {existing: true}, replaceState(state, title, path) { historyPath = path; }},
-    alert() { alerted = true; },
+    oaNotify(message, level) { notices.push({message, level}); },
   },
   MutationObserver: class {
     constructor(callback) { normalizeMutations = callback; }
@@ -67,9 +67,12 @@ async function click(button, link = null) {
   assert.equal(requested, '/contracts/1/payment-orders/');
   await click(null, {hasAttribute: () => false, getAttribute: () => '?payment=5&oa_orders-sort=number'});
   assert.equal(requested, '/contracts/1/payment-orders/?payment=5&oa_orders-sort=number');
-  context.fetch = async () => ({ok: false});
+  context.fetch = async () => ({ok: false, status: 500});
   await click({dataset: {paymentOrdersUrl: '/contracts/1/payment-orders/?payment=5'}});
-  assert.ok(alerted, 'Report errors while retaining the previous result');
+  assert.deepEqual(notices.pop(), {message: '工单筛选失败，请稍后重试。', level: 'danger'});
+  context.fetch = async () => ({ok: false, status: 403});
+  await click({dataset: {paymentOrdersUrl: '/contracts/1/payment-orders/?payment=5'}});
+  assert.deepEqual(notices.pop(), {message: '没有权限筛选这笔付款的工单。', level: 'danger'});
   const clearAttrs = {};
   const clear = {
     classList: {add(size) { assert.equal(size, 'btn-sm'); }},

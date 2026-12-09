@@ -1,4 +1,5 @@
-{% load django_tables2 %}
+{% load render_table from django_tables2 %}
+{% load oa_table_query from oa_filters %}
 <section class="card mb-3" id="oa-contract-orders" aria-label="服务工单">
   <h5 class="card-header d-flex align-items-center justify-content-between gap-3">
     <span class="d-inline-flex align-items-center flex-wrap gap-2">服务工单{% if payment %}<span class="badge text-bg-info ms-2">付款编号：{{ payment.number }} · 匹配 {{ oa_table.paginator.count }} 条工单</span>
@@ -24,9 +25,9 @@
   <div class="table-responsive">{% render_table oa_table 'inc/table.html' %}</div>
   {% if oa_table.page.has_other_pages %}
   <nav class="card-footer d-flex align-items-center gap-3" aria-label="关联工单分页">
-    {% if oa_table.page.has_previous %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% querystring oa_table.prefixed_page_field=oa_table.page.previous_page_number %}">上一页</button>{% endif %}
+    {% if oa_table.page.has_previous %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% oa_table_query request oa_table.prefixed_page_field oa_table.page.previous_page_number %}">上一页</button>{% endif %}
     <span>第 {{ oa_table.page.number }} / {{ oa_table.paginator.num_pages }} 页 · 共 {{ oa_table.paginator.count }} 条</span>
-    {% if oa_table.page.has_next %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% querystring oa_table.prefixed_page_field=oa_table.page.next_page_number %}">下一页</button>{% endif %}
+    {% if oa_table.page.has_next %}<button type="button" class="btn btn-ghost-primary" data-payment-orders-url="{{ request.path }}{% oa_table_query request oa_table.prefixed_page_field oa_table.page.next_page_number %}">下一页</button>{% endif %}
   </nav>
   {% endif %}
 </section>

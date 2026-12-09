@@ -52,9 +52,15 @@
     const controller = new AbortController();
     pending = controller;
     section.setAttribute('aria-busy', 'true');
+    const failureMessage = '工单筛选失败，请稍后重试。';
     try {
       const response = await fetch(url, {signal: controller.signal});
-      if (!response.ok) throw new Error('Order filter failed');
+      if (controller.signal.aborted) return;
+      if (!response.ok) {
+        const message = response.status === 403 ? '没有权限筛选这笔付款的工单。' : failureMessage;
+        window.oaNotify?.(message, 'danger');
+        return;
+      }
       const html = await response.text();
       if (controller.signal.aborted) return;
       const result = new DOMParser().parseFromString(html, 'text/html')
@@ -65,8 +71,8 @@
       sizeOrderActions(section);
       section.dataset.ordersEndpoint = new URL(url, window.location.href).pathname;
       window.htmx?.process(section);
-    } catch (error) {
-      if (error.name !== 'AbortError') window.alert('工单筛选失败或无权查看，请重试。');
+    } catch {
+      if (!controller.signal.aborted) window.oaNotify?.(failureMessage, 'danger');
     } finally {
       if (pending === controller) section.removeAttribute('aria-busy');
     }

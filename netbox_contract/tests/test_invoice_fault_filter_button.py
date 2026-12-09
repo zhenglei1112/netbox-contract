@@ -23,17 +23,7 @@ class InvoiceFaultFilterButtonTestCase(unittest.TestCase):
             "{% if contract_faults_url and record.period_start and record.period_end %}",
             source,
         )
-        self.assertIn('hx-get="{{ contract_faults_url }}?', source)
-        self.assertIn(
-            "fault_occurrence_time_after={{ record.period_start|date:'Y-m-d' }}",
-            source,
-        )
-        self.assertIn(
-            "fault_occurrence_time_before={{ record.period_end|date:'Y-m-d' }}",
-            source,
-        )
-        self.assertIn("{% for tag in record.tags.all %}", source)
-        self.assertIn("&amp;fault_tag={{ tag.pk }}", source)
+        self.assertIn('hx-get="{{ contract_faults_url }}?payment={{ record.pk }}"', source)
         self.assertIn('hx-target="#contract_otn_faults"', source)
         self.assertNotIn('hx-select="#contract_otn_faults"', source)
         self.assertIn('hx-swap="outerHTML"', source)

@@ -249,7 +249,7 @@ class InvoiceListTable(NetBoxTable):
             {% if contract_orders_url or contract_faults_url and record.period_start and record.period_end %}
                 <button type="button"
                         {% if contract_faults_url and record.period_start and record.period_end %}
-                        hx-get="{{ contract_faults_url }}?fault_occurrence_time_after={{ record.period_start|date:'Y-m-d' }}&amp;fault_occurrence_time_before={{ record.period_end|date:'Y-m-d' }}{% for tag in record.tags.all %}&amp;fault_tag={{ tag.pk }}{% endfor %}"
+                        hx-get="{{ contract_faults_url }}?payment={{ record.pk }}"
                         hx-target="#contract_otn_faults"
                         hx-swap="outerHTML"
                         hx-push-url="false"
