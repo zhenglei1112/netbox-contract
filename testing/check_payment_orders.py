@@ -24,7 +24,8 @@ from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.views import View
-from django.template import Context, Engine
+from django.template import Context, Engine, Library
+from django.test import RequestFactory
 
 
 class Order(models.Model):
@@ -338,6 +339,41 @@ class PaymentOrderFilterHeaderTests(unittest.TestCase):
         self.assertIn('工单状态：无法校验', self.badge(html, 'stage'))
         self.assertIn('金额：无法校验', self.badge(html, 'amount'))
         self.assertNotIn('text-bg-success', html)
+
+
+class PaymentOrderPaginationTests(unittest.TestCase):
+    def test_fragment_pagination_preserves_payment_filters_and_resolves_prefixed_page_field(self):
+        table_tags = Library()
+        table_tags.simple_tag(lambda table, template: '', name='render_table')
+        oa_tags = Library()
+
+        @oa_tags.simple_tag
+        def oa_table_query(request, field, page):
+            query = request.GET.copy()
+            query[field] = page
+            return '?' + query.urlencode()
+
+        engine = Engine()
+        engine.template_libraries.update(django_tables2=table_tags, oa_filters=oa_tags)
+        template_path = source.parent / 'templates/netbox_contract/inc/payment_orders.html'
+        template = engine.from_string(template_path.read_text(encoding='utf-8'))
+        request = RequestFactory().get('/contracts/1/payment-orders/', {
+            'payment': '5', 'oa_orders-sort': 'number', 'oa_orders-page': '2',
+        })
+        table = SimpleNamespace(
+            prefixed_page_field='oa_orders-page',
+            page=SimpleNamespace(
+                number=2, has_other_pages=True, has_previous=True, has_next=True,
+                previous_page_number=1, next_page_number=3,
+            ),
+            paginator=SimpleNamespace(num_pages=3, count=60),
+        )
+        html = template.render(Context({'request': request, 'oa_table': table}))
+        for page in (1, 3):
+            self.assertIn(
+                f'data-payment-orders-url="{request.path}?payment=5&amp;oa_orders-sort=number&amp;oa_orders-page={page}"',
+                html,
+            )
 
 
 if __name__ == '__main__':

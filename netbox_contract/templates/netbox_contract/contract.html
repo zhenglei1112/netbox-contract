@@ -9,6 +9,9 @@
 {% endblock %}
 {% block content %}
   <script src="{% static 'netbox_contract/payment_orders.js' %}" defer></script>
+  <template id="contract-order-error-toast">
+    {% include 'inc/toast.html' with status='danger' title='工单筛选' message='工单筛选失败，请稍后重试。' only %}
+  </template>
   <div class="row mb-3">
     <div class="col col-md-6">
       <div class="card">

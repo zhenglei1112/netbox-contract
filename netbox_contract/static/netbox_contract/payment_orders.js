@@ -20,6 +20,35 @@
     section?.querySelectorAll('.btn[data-oa-payment-filter], .btn[data-oa-contract-open]')
       .forEach(button => button.classList.add('btn-sm'));
   }
+  function notifyOrderFilterError(message) {
+    let toast;
+    try {
+      if (typeof window.oaNotify === 'function') {
+        window.oaNotify(message, 'danger');
+        return;
+      }
+      const Toast = window.Toast || window.bootstrap?.Toast;
+      const template = document.getElementById('contract-order-error-toast');
+      const container = document.getElementById('django-messages');
+      toast = template?.content?.firstElementChild?.cloneNode(true);
+      const body = toast?.querySelector('.toast-body');
+      if (typeof Toast !== 'function' || !container || !body) {
+        console.error(message);
+        return;
+      }
+      body.textContent = message;
+      container.append(toast);
+      const notification = new Toast(toast);
+      toast.addEventListener('hidden.bs.toast', () => {
+        notification.dispose();
+        toast.remove();
+      }, {once: true});
+      notification.show();
+    } catch (error) {
+      toast?.remove();
+      console.error(message, error);
+    }
+  }
   sizeOrderActions(document.getElementById('oa-contract-orders'));
   let pending;
   document.addEventListener('click', async event => {
@@ -52,14 +81,13 @@
     const controller = new AbortController();
     pending = controller;
     section.setAttribute('aria-busy', 'true');
-    const failureMessage = '工单筛选失败，请稍后重试。';
+    let failureMessage = '工单筛选失败，请稍后重试。';
     try {
       const response = await fetch(url, {signal: controller.signal});
       if (controller.signal.aborted) return;
       if (!response.ok) {
-        const message = response.status === 403 ? '没有权限筛选这笔付款的工单。' : failureMessage;
-        window.oaNotify?.(message, 'danger');
-        return;
+        if (response.status === 403) failureMessage = '没有权限筛选这笔付款的工单。';
+        throw new Error('Order filter request failed');
       }
       const html = await response.text();
       if (controller.signal.aborted) return;
@@ -72,7 +100,7 @@
       section.dataset.ordersEndpoint = new URL(url, window.location.href).pathname;
       window.htmx?.process(section);
     } catch {
-      if (!controller.signal.aborted) window.oaNotify?.(failureMessage, 'danger');
+      if (!controller.signal.aborted) notifyOrderFilterError(failureMessage);
     } finally {
       if (pending === controller) section.removeAttribute('aria-busy');
     }
