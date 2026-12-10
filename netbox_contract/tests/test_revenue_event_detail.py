@@ -73,6 +73,72 @@ class RevenueContractEventDetailTests(SimpleTestCase):
         self.assertEqual(linked['event_project'], '1')
         self.assertEqual(linked['event_status'], 'overdue')
 
+    def test_periodic_contract_hides_future_forecasts_by_default_and_supports_toggle(self):
+        from datetime import date
+        from netbox_contract.services.revenue_generation import ReceivableBatch
+
+        contract_line = self.rows[0]['contract_line']
+        future_batch = ReceivableBatch(
+            idempotent_key='rec-line-1-cycle-20990101-20990131',
+            contract_line_id=1,
+            contract_line=contract_line,
+            billing_rule_ids=(1,),
+            rule=SimpleNamespace(pk=1),
+            rule_type='recurring',
+            service_start=date(2099, 1, 1),
+            service_end=date(2099, 1, 31),
+            canonical_cycle_start=date(2099, 1, 1),
+            canonical_cycle_end=date(2099, 1, 31),
+            billing_period='2099-01',
+            amount=Decimal('500'),
+            receivable_date=date(2099, 2, 1),
+            due_date=date(2099, 3, 3),
+            schedule_state='firm',
+            can_generate=False,
+            skip_reason_code='not_due',
+            skip_reason='未到出账日期',
+        )
+        recurring_contract = SimpleNamespace(contract_type='recurring')
+        milestone_contract = SimpleNamespace(contract_type='milestone')
+
+        # 周期性合同默认隐藏未来预测
+        hidden = views._build_revenue_contract_event_detail(
+            self.rows,
+            QueryDict(''),
+            forecast_batches=[future_batch],
+            contract=recurring_contract,
+        )
+        self.assertFalse(hidden['include_future'])
+        self.assertEqual(hidden['hidden_future_count'], 1)
+        self.assertEqual(hidden['filtered_count'], 2)
+        self.assertEqual(hidden['totals']['receivable'], Decimal('300'))
+        self.assertEqual(hidden['totals']['forecast'], Decimal('0'))
+
+        # 周期性合同开启包含未来预测后显示，且金额口径隔离
+        shown = views._build_revenue_contract_event_detail(
+            self.rows,
+            QueryDict('event_include_future=1'),
+            forecast_batches=[future_batch],
+            contract=recurring_contract,
+        )
+        self.assertTrue(shown['include_future'])
+        self.assertEqual(shown['hidden_future_count'], 0)
+        self.assertEqual(shown['filtered_count'], 3)
+        self.assertEqual(shown['totals']['receivable'], Decimal('300'))
+        self.assertEqual(shown['totals']['forecast'], Decimal('500'))
+        self.assertEqual(QueryDict(shown['query_string'])['event_include_future'], '1')
+
+        # 阶段性合同默认显示未来预测
+        stage_default = views._build_revenue_contract_event_detail(
+            self.rows,
+            QueryDict(''),
+            forecast_batches=[future_batch],
+            contract=milestone_contract,
+        )
+        self.assertTrue(stage_default['include_future'])
+        self.assertEqual(stage_default['filtered_count'], 3)
+        self.assertEqual(stage_default['totals']['forecast'], Decimal('500'))
+
     def test_contract_event_export_has_dedicated_permission_protected_route(self):
         url = reverse(
             'plugins:netbox_contract:revenuecontract_event_export',

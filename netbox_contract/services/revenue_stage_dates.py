@@ -73,6 +73,7 @@ def calculate_date_batches(line, rules, existing, *, today, billing_period=None)
             segments_data=[{'rule': rule, 'rule_id': rule_id, 'segment_start': rec_date or today,
                             'segment_end': rec_date or today, 'unit_price': amount,
                             'quantity': Decimal('1'), 'amount': amount, 'snapshot': basis}],
+            existing_line_id=value(old, 'pk', value(old, 'id')) if old is not None else None,
         ))
     billed = sum((money(value(r, 'amount')) for r in existing
                   if active_receivable(r) and str(value(r, 'contract_line_id')) == str(line_id)), Decimal('0'))

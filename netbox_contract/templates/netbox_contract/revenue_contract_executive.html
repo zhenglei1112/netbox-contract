@@ -259,7 +259,7 @@
             <td class="{% if row.uninvoiced_amount %}text-warning fw-bold{% endif %}">{{ row.uninvoiced_amount|default:"0.00" }}</td>
             <td class="{% if row.unreceived_amount %}text-danger fw-bold{% endif %}">{{ row.unreceived_amount|default:"0.00" }}</td>
             <td class="text-end text-nowrap noprint">
-              <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract' pk=object.pk %}#contract-receivable">前往合同维护处理</a>
+              <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract' pk=object.pk %}#contract-chain">前往合同维护处理</a>
             </td>
           </tr>
           {% endif %}

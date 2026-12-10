@@ -45,6 +45,7 @@ class ReceivableBatch:
     skip_reason: str
     segments_data: List[Dict[str, Any]] = field(default_factory=list)
     calculation_basis: Dict[str, Any] = field(default_factory=dict)
+    existing_line_id: Optional[object] = None
 
     @property
     def is_future(self) -> bool:
@@ -428,7 +429,9 @@ def calculate_receivable_batches(
             )
 
             existing_info = existing_by_key.get(idempotent_key)
+            existing_line_id = None
             if existing_info:
+                existing_line_id = _identity(existing_info['line'])
                 confirm_status = existing_info['confirm_status']
                 schedule_state = 'confirmed' if confirm_status == 'confirmed' else 'draft'
                 can_generate = False
@@ -472,6 +475,7 @@ def calculate_receivable_batches(
                     'cycle_end': c_end,
                     'segments_count': len(matching_segments),
                 },
+                existing_line_id=existing_line_id,
             ))
 
     # -------------------------------------------------------------

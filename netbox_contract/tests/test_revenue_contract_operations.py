@@ -37,6 +37,9 @@ def test_revenue_contract_template_has_in_place_operations():
     template += (
         PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'inc' / 'revenue_rule_sections.html'
     ).read_text(encoding='utf-8-sig')
+    template += (
+        PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'inc' / 'revenue_settlement_actions.html'
+    ).read_text(encoding='utf-8-sig')
 
     # 1. 顶部操作栏有“快速新建”下拉菜单，包含版本、合同项、项目关联等
     assert '快速新建' in template
@@ -111,11 +114,10 @@ def test_revenue_contract_template_has_in_place_operations():
     assert 'revenuetriggerrecord_edit' not in template
     assert 'revenuetriggerrecord_delete' not in template
 
-    # 8. 验证阶段三 (P3) 合同自身生命周期、同步日志与插件扩展
+    # 8. 验证阶段三 (P3) 合同自身生命周期与插件扩展
     assert 'revenuecontract_edit' in template
     assert 'revenuecontract_delete' in template
     assert 'revenuecontract_changelog' in template
-    assert 'revenuesynclog_list' in template
     assert 'plugin_left_page' in template
     assert 'plugin_right_page' in template
     assert 'plugin_full_width_page' in template
@@ -180,10 +182,10 @@ def test_revenue_contract_return_url_anchors_are_encoded():
     # 断言无裸露未经编码的 hash 锚点
     assert 'return_url={{ request.path }}#' not in template
     # 断言包含安全编码的 return_url 锚点与前端自动切换 Tab 脚本
-    assert 'return_url={{ request.path }}%23contract-receivable' in template
+    assert 'return_url={{ request.path }}%23contract-chain' in template
     assert 'return_url={{ request.path }}%23contract-structure' in template
     assert 'window.location.hash' in template
     assert 'bootstrap.Tab' in template
     # 断言词汇规范化
-    assert '综合对账' in template
+    assert '应收对账' in template
     assert '全链路' not in template

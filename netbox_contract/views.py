@@ -32,7 +32,11 @@ from .services.revenue_pricing import line_amount
 from .services.revenue_rule_details import build_rule_detail_sections
 from .services.revenue_attachments import contract_attachment_rows
 from .settlement_views import RevenueContractSettlementView
-from .services.revenue_events import build_revenue_event_rows, summarize_revenue_events
+from .services.revenue_events import (
+    build_revenue_event_rows,
+    build_unified_receivable_rows,
+    summarize_revenue_events,
+)
 from .services.revenue_generation import build_receivable_generation_preview, calculate_receivable_batches
 from .services.revenue_generation_calendar import (
     build_generation_calendar, select_generation_range,
@@ -1922,8 +1926,12 @@ def _revenue_event_order(row):
     return 'unfiled', '未归属订单'
 
 
-def _build_revenue_contract_event_detail(chain_rows, params):
-    rows = list(chain_rows)
+def _build_revenue_contract_event_detail(chain_rows, params, *, forecast_batches=(), contract=None):
+    rows = build_unified_receivable_rows(
+        chain_rows,
+        forecast_batches,
+        url_for=_url_for,
+    )
     project_options = {}
     order_options = {}
     period_options = set()
@@ -1936,6 +1944,17 @@ def _build_revenue_contract_event_detail(chain_rows, params):
         'muted': '普通',
     }
 
+    future_forecast_count = sum(1 for row in rows if row.get('is_future_forecast'))
+    is_periodic_contract = getattr(contract, 'contract_type', '') in ('recurring', 'hybrid')
+    default_include_future = not (is_periodic_contract and future_forecast_count > 0)
+    raw_include_future = (params.get('event_include_future') or '').strip().lower()
+    if raw_include_future in ('1', 'true', 'yes', 'on'):
+        include_future = True
+    elif raw_include_future in ('0', 'false', 'no', 'off'):
+        include_future = False
+    else:
+        include_future = default_include_future
+
     for row in rows:
         project = getattr(row.get('contract_line'), 'project', None)
         if project:
@@ -1945,14 +1964,20 @@ def _build_revenue_contract_event_detail(chain_rows, params):
         row['detail_order_key'] = order_key
         row['detail_order_label'] = order_label
         period_options.add(row.get('billing_period') or '')
-        if row.get('is_confirmed'):
+        if row.get('is_forecast'):
+            status_key = row.get('collection_status') or 'forecast:unbilled'
+            status_label = row.get('collection_status_label') or '未出账'
+            option_label = '未到期' if status_key == 'forecast:future' else status_label
+        elif row.get('is_confirmed'):
             status_key = row.get('collection_status') or 'unknown'
             status_label = row.get('collection_status_label') or '未知状态'
+            option_label = status_label
         else:
             status_key = f"confirm:{row.get('confirm_status') or 'unknown'}"
             bill = row.get('bill')
             display = getattr(bill, 'get_confirm_status_display', None)
             status_label = f"确认状态：{display() if callable(display) else row.get('confirm_status') or '未知'}"
+            option_label = status_label
         row['detail_status_key'] = status_key
         row['detail_badge_class'] = {
             'danger': 'text-bg-danger',
@@ -1963,7 +1988,7 @@ def _build_revenue_contract_event_detail(chain_rows, params):
         }.get(row.get('risk_level'), 'text-bg-secondary')
         row['detail_status_label'] = status_label
         row['detail_risk_label'] = risk_labels.get(row.get('risk_level'), '未知')
-        status_options[status_key] = status_label
+        status_options[status_key] = option_label
 
     values = {
         key: (params.get(key) or '').strip()
@@ -1971,6 +1996,8 @@ def _build_revenue_contract_event_detail(chain_rows, params):
     }
     filtered_rows = []
     for row in rows:
+        if not include_future and row.get('is_future_forecast'):
+            continue
         project = getattr(row.get('contract_line'), 'project', None)
         if values['event_project'] and str(getattr(project, 'pk', '')) != values['event_project']:
             continue
@@ -1985,21 +2012,34 @@ def _build_revenue_contract_event_detail(chain_rows, params):
         filtered_rows.append(row)
 
     active_values = {key: value for key, value in values.items() if value}
+    query_values = dict(active_values)
+    if raw_include_future or include_future != default_include_future:
+        query_values['event_include_future'] = '1' if include_future else '0'
+    billed_filtered = [row for row in filtered_rows if not row.get('is_forecast')]
+    forecast_filtered = [row for row in filtered_rows if row.get('is_forecast')]
     return {
         'rows': filtered_rows,
         'values': values,
         'active_count': len(active_values),
-        'query_string': urlencode(active_values),
+        'query_string': urlencode(query_values),
         'total_count': len(rows),
         'filtered_count': len(filtered_rows),
+        'billed_count': len(billed_filtered),
+        'forecast_count': len(forecast_filtered),
+        'include_future': include_future,
+        'default_include_future': default_include_future,
+        'future_forecast_count': future_forecast_count,
+        'hidden_future_count': 0 if include_future else future_forecast_count,
         'totals': {
-            'receivable': sum((row['net_amount'] for row in filtered_rows), Decimal('0')),
-            'invoiced': sum((row['mapped_amount'] for row in filtered_rows), Decimal('0')),
-            'received': sum((row['receipted_amount'] for row in filtered_rows), Decimal('0')),
-            'unreceived': sum((row['unreceived_amount'] for row in filtered_rows), Decimal('0')),
+            'receivable': sum((row['net_amount'] for row in billed_filtered), Decimal('0')),
+            'invoiced': sum((row['mapped_amount'] for row in billed_filtered), Decimal('0')),
+            'received': sum((row['receipted_amount'] for row in billed_filtered), Decimal('0')),
+            'unreceived': sum((row['unreceived_amount'] for row in billed_filtered), Decimal('0')),
+            'forecast': sum((row.get('forecast_amount', Decimal('0')) for row in forecast_filtered), Decimal('0')),
         },
         'projects': sorted(project_options.items(), key=lambda item: item[1]),
         'orders': sorted(order_options.items(), key=lambda item: item[1]),
+        'show_project_order_col': len(project_options) > 1 or any(key != 'unfiled' for key in order_options),
         'periods': sorted((period for period in period_options if period), reverse=True),
         'statuses': sorted(status_options.items(), key=lambda item: item[1]),
         'risks': [
@@ -2013,7 +2053,12 @@ def _build_revenue_contract_event_detail(chain_rows, params):
 def _revenue_contract_context(request, instance):
     workspace = _build_revenue_contract_workspace(instance)
     overview = workspace['overview']
-    event_detail = _build_revenue_contract_event_detail(workspace['chain_rows'], request.GET)
+    event_detail = _build_revenue_contract_event_detail(
+        workspace['chain_rows'],
+        request.GET,
+        forecast_batches=workspace['forecast_batches'],
+        contract=instance,
+    )
     def preserved_params(excluded):
         return [
             {'name': key, 'value': value}
@@ -2233,6 +2278,8 @@ class RevenueContractEventExportView(ObjectPermissionRequiredMixin, View):
         detail = _build_revenue_contract_event_detail(
             workspace['chain_rows'],
             request.GET,
+            forecast_batches=workspace['forecast_batches'],
+            contract=instance,
         )
 
         response = HttpResponse(content_type='text/csv; charset=utf-8')
@@ -2242,25 +2289,38 @@ class RevenueContractEventExportView(ObjectPermissionRequiredMixin, View):
         response.write('﻿')
         writer = csv.writer(response)
         writer.writerow([
-            '账期', '项目', '订单/开工单', '合同项', '应收账单', '确认/收款状态',
-            '商务协同', '预计回款日期', '风险', '应收金额', '开票金额', '回款金额', '未回款金额', '到期日期',
+            '类型', '账期', '服务周期', '项目', '订单/开工单', '合同项', '计费规则', '应收账单',
+            '确认/收款/出账状态', '商务协同', '预计回款日期', '风险',
+            '待出账金额', '应收金额', '开票金额', '回款金额', '未回款金额', '应收日期', '到期日期',
         ])
         for row in detail['rows']:
             project = getattr(row.get('contract_line'), 'project', None)
+            is_forecast = bool(row.get('is_forecast'))
+            service_start = row.get('service_start')
+            service_end = row.get('service_end')
+            service_range = (
+                f'{service_start:%Y-%m-%d} ~ {service_end:%Y-%m-%d}'
+                if service_start and service_end else ''
+            )
             writer.writerow([
+                '待出账' if is_forecast else '已出账',
                 row.get('billing_period', ''),
+                service_range,
                 _revenue_csv_value(project),
                 _revenue_csv_value(row.get('detail_order_label')),
                 _revenue_csv_value(row.get('contract_line')),
-                _revenue_csv_value(row.get('bill')),
+                _revenue_csv_value(row.get('rule')),
+                '' if is_forecast else _revenue_csv_value(row.get('bill')),
                 row.get('detail_status_label', ''),
-                row.get('coordination_status_label', ''),
+                '' if is_forecast else row.get('coordination_status_label', ''),
                 row['expected_pay_date'].isoformat() if row.get('expected_pay_date') else '',
                 row.get('risk_level', ''),
-                row.get('net_amount', Decimal('0')),
-                row.get('mapped_amount', Decimal('0')),
-                row.get('receipted_amount', Decimal('0')),
-                row.get('unreceived_amount', Decimal('0')),
+                row.get('forecast_amount', Decimal('0')) if is_forecast or row.get('batch') else '',
+                '' if is_forecast else row.get('net_amount', Decimal('0')),
+                '' if is_forecast else row.get('mapped_amount', Decimal('0')),
+                '' if is_forecast else row.get('receipted_amount', Decimal('0')),
+                '' if is_forecast else row.get('unreceived_amount', Decimal('0')),
+                row['receivable_date'].isoformat() if row.get('receivable_date') else '',
                 row['due_date'].isoformat() if row.get('due_date') else '',
             ])
         return response

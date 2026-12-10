@@ -10,7 +10,7 @@
     <a class="btn btn-sm btn-outline-secondary" href="{{ return_url }}"><i class="mdi mdi-arrow-left" aria-hidden="true"></i> 返回合同</a>
   </header>
   {% if not has_targets %}<div class="alert alert-warning">当前范围内没有可操作的应收。请先生成应收并确认账单。
-    <a href="{{ object.get_absolute_url }}#contract-receivable">查看并确认账单</a>。{% if mode == 'new' %}也可仅登记，稍后关联。{% endif %}</div>{% endif %}
+    <a href="{{ object.get_absolute_url }}#contract-chain">查看并确认账单</a>。{% if mode == 'new' %}也可仅登记，稍后关联。{% endif %}</div>{% endif %}
   {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
   <form method="post" id="settlement-form" data-kind="{{ kind }}" data-mode="{{ mode }}" data-fixed-target="{{ single_target.pk|default:'' }}">
     {% csrf_token %}<input type="hidden" name="operation_token" value="{{ operation_token }}">

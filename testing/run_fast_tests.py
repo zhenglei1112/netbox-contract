@@ -32,6 +32,7 @@ TEST_FILES = (
     'test_migration_dependencies.py',
     'test_revenue_matrix_t1_t9.py',
     'test_revenue_defects_fix.py',
+    'test_revenue_unified_reconciliation.py',
 )
 
 
