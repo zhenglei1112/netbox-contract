@@ -167,12 +167,14 @@
     .rev-contract-page .card > .table.attr-table > tbody > tr:last-child > th,
     .rev-contract-page .rev-tabs-card .tab-pane > .table-responsive:last-child > .table > tbody > tr:last-child > td,
     .rev-contract-page .rev-tabs-card .rev-subtable-section:last-child > .table-responsive > .table > tbody > tr:last-child > td { border-bottom-width:0; }
-    .rev-contract-page .rev-tabs-card > .card-header { padding:0; border-bottom:1px solid var(--tblr-border-color); }
-    .rev-contract-page .rev-tabs-card .card-header-tabs { margin:0 0 -1px 0; border-bottom:0; }
-    .rev-contract-page .rev-tabs-card .card-header-tabs .nav-link { border-top:0; border-radius:0; padding:.75rem 1.25rem; }
-    .rev-contract-page .rev-tabs-card .card-header-tabs .nav-item:first-child .nav-link { border-left:0; border-top-left-radius:var(--tblr-card-inner-border-radius, .375rem); }
-    .rev-money-bars { display:flex; flex-direction:column; gap:.3rem; min-width:290px; }
-    .rev-money-bar-row { display:grid; grid-template-columns:2.1rem 5.8rem 5.4rem minmax(5rem, 1fr); align-items:center; gap:.45rem; font-size:.78rem; line-height:1.25; }
+    .rev-contract-page .rev-tabs-card > .card-header { padding:0 1rem; background:var(--tblr-card-bg); border-bottom:1px solid var(--tblr-border-color); }
+    .rev-contract-page .rev-tabs-card .nav-bordered { border-bottom:0; gap:1.25rem; }
+    .rev-contract-page .rev-tabs-card .nav-bordered .nav-item + .nav-item { margin-left:0; }
+    .rev-contract-page .rev-tabs-card .nav-bordered .nav-link { padding:.75rem 0; font-weight:500; color:var(--tblr-secondary); }
+    .rev-contract-page .rev-tabs-card .nav-bordered .nav-link:hover { color:var(--tblr-body-color); }
+    .rev-contract-page .rev-tabs-card .nav-bordered .nav-link.active { color:var(--tblr-primary); font-weight:600; border-bottom-color:var(--tblr-primary); background:transparent; }
+    .rev-money-bars { display:flex; flex-direction:column; gap:.3rem; min-width:340px; }
+    .rev-money-bar-row { display:grid; grid-template-columns:2.1rem 5.8rem 5.4rem minmax(8.5rem, 1fr); align-items:center; gap:.45rem; font-size:.78rem; line-height:1.25; }
     .rev-money-bar-label { color:var(--tblr-secondary); font-weight:500; white-space:nowrap; }
     .rev-money-bar-amt { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
     .rev-money-bar-track { height:6px; border-radius:999px; background:rgba(100,116,139,.18); overflow:hidden; }
@@ -186,7 +188,10 @@
     .rev-money-bar-fill.tone-teal { background:#0d9488; }
     .rev-money-bar-fill.tone-danger { background:#dc2626; }
     .rev-money-bar-meta { color:var(--tblr-secondary); font-size:.74rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:.3rem; }
+    .rev-money-bar-meta .badge { font-size:.68rem; padding:.15em .45em; line-height:1.15; flex-shrink:0; }
     .rev-money-bar-meta a { font-weight:500; }
+    .rev-contract-page .btn-outline-secondary:disabled,
+    .rev-contract-page .btn-outline-secondary.disabled { background-color:#fff; color:#94a3b8; border-color:#cbd5e1; opacity:1; }
 </style>
 
   <div class="rev-stack">
@@ -324,26 +329,32 @@
                         {% revenue_status_badge ver %}
                       </td>
                       <td class="text-end text-nowrap noprint">
-                        {% if ver.attachment %}
-                          <button type="button" class="btn btn-sm btn-outline-primary me-1" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenuecontractversion_attachment' pk=ver.pk %}" data-version-code="{{ ver.version_code }}" title="预览PDF附件" aria-label="预览PDF附件">
-                            <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
-                          </button>
-                        {% endif %}
-                        <span class="btn-group dropdown">
-                          <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontractversion_edit' pk=ver.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑版本" aria-label="编辑版本">
-                            <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                          </a>
-                          <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                            <span class="visually-hidden">切换下拉菜单</span>
-                          </a>
-                          <ul class="dropdown-menu dropdown-menu-end">
-                            <li>
-                              <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuecontractversion_delete' pk=ver.pk %}?return_url={{ request.path }}%23contract-structure">
-                                <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除版本
-                              </a>
-                            </li>
-                          </ul>
-                        </span>
+                        <div class="d-inline-flex align-items-center gap-1">
+                          {% if ver.attachment %}
+                            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenuecontractversion_attachment' pk=ver.pk %}" data-version-code="{{ ver.version_code }}" title="预览PDF附件" aria-label="预览PDF附件">
+                              <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
+                            </button>
+                          {% else %}
+                            <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="未上传PDF附件" aria-label="未上传PDF附件">
+                              <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
+                            </button>
+                          {% endif %}
+                          <span class="btn-group dropdown">
+                            <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontractversion_edit' pk=ver.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑版本" aria-label="编辑版本">
+                              <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                            </a>
+                            <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                              <span class="visually-hidden">切换下拉菜单</span>
+                            </a>
+                            <ul class="dropdown-menu dropdown-menu-end">
+                              <li>
+                                <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuecontractversion_delete' pk=ver.pk %}?return_url={{ request.path }}%23contract-structure">
+                                  <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除版本
+                                </a>
+                              </li>
+                            </ul>
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   {% empty %}
@@ -422,26 +433,32 @@
                   <td>{{ ord.start_date|date:"Y-m-d" }} {% if ord.end_date %}至 {{ ord.end_date|date:"Y-m-d" }}{% endif %}</td>
                   <td>{% revenue_status_badge ord %}</td>
                   <td class="text-end text-nowrap noprint">
-                    {% if ord.attachment %}
-                      <button type="button" class="btn btn-sm btn-outline-primary me-1" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenueorder_attachment' pk=ord.pk %}" data-pdf-title="订单/开工单 {{ ord.order_code }} · PDF 附件" title="预览PDF附件" aria-label="预览PDF附件">
-                        <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
-                      </button>
-                    {% endif %}
-                    <span class="btn-group dropdown">
-                      <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueorder_edit' pk=ord.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑订单" aria-label="编辑订单">
-                        <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                      </a>
-                      <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                        <span class="visually-hidden">切换下拉菜单</span>
-                      </a>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenueorder_delete' pk=ord.pk %}?return_url={{ request.path }}%23contract-structure">
-                            <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除订单
-                          </a>
-                        </li>
-                      </ul>
-                    </span>
+                    <div class="d-inline-flex align-items-center gap-1">
+                      {% if ord.attachment %}
+                        <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#revenue-version-pdf-modal" data-pdf-url="{% url 'plugins:netbox_contract:revenueorder_attachment' pk=ord.pk %}" data-pdf-title="订单/开工单 {{ ord.order_code }} · PDF 附件" title="预览PDF附件" aria-label="预览PDF附件">
+                          <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
+                        </button>
+                      {% else %}
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="未上传PDF附件" aria-label="未上传PDF附件">
+                          <i class="mdi mdi-file-eye-outline" aria-hidden="true"></i>
+                        </button>
+                      {% endif %}
+                      <span class="btn-group dropdown">
+                        <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueorder_edit' pk=ord.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑订单" aria-label="编辑订单">
+                          <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                        </a>
+                        <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                          <span class="visually-hidden">切换下拉菜单</span>
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                          <li>
+                            <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenueorder_delete' pk=ord.pk %}?return_url={{ request.path }}%23contract-structure">
+                              <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除订单
+                            </a>
+                          </li>
+                        </ul>
+                      </span>
+                    </div>
                   </td>
                 </tr>
               {% empty %}
@@ -480,7 +497,7 @@
             {% for group in ws.contract_line_groups %}
               <tr>
                 <td>
-                  <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#rules-line-{{ group.contract_line.pk }}" aria-expanded="false" title="展开/收起计费规则">
+                  <button class="btn btn-sm btn-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#rules-line-{{ group.contract_line.pk }}" aria-expanded="false" title="展开/收起计费规则" aria-label="展开/收起计费规则">
                     <i class="mdi mdi-chevron-down" aria-hidden="true"></i>
                   </button>
                 </td>
@@ -497,24 +514,26 @@
                 <td>{{ group.segments|length }}</td>
                 <td>{{ group.receivable_total }}</td>
                 <td class="text-end text-nowrap noprint">
-                  <a class="btn btn-sm btn-ghost-primary me-1" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure" title="添加计费规则">
-                    <i class="mdi mdi-plus" aria-hidden="true"></i>
-                  </a>
-                  <span class="btn-group dropdown">
-                    <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontractline_edit' pk=group.contract_line.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑合同项" aria-label="编辑合同项">
-                      <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                  <div class="d-inline-flex align-items-center gap-1">
+                    <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuebillingrule_add' %}?contract_line={{ group.contract_line.pk }}&contract_version={{ group.contract_line.contract_version_id }}&return_url={{ request.path }}%23contract-structure" title="添加计费规则" aria-label="添加计费规则">
+                      <i class="mdi mdi-plus" aria-hidden="true"></i>
                     </a>
-                    <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                      <span class="visually-hidden">切换下拉菜单</span>
-                    </a>
-                    <ul class="dropdown-menu dropdown-menu-end">
-                      <li>
-                        <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuecontractline_delete' pk=group.contract_line.pk %}?return_url={{ request.path }}%23contract-structure">
-                          <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除合同项
-                        </a>
-                      </li>
-                    </ul>
-                  </span>
+                    <span class="btn-group dropdown">
+                      <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuecontractline_edit' pk=group.contract_line.pk %}?return_url={{ request.path }}%23contract-structure" title="编辑合同项" aria-label="编辑合同项">
+                        <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                      </a>
+                      <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                        <span class="visually-hidden">切换下拉菜单</span>
+                      </a>
+                      <ul class="dropdown-menu dropdown-menu-end">
+                        <li>
+                          <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuecontractline_delete' pk=group.contract_line.pk %}?return_url={{ request.path }}%23contract-structure">
+                            <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除合同项
+                          </a>
+                        </li>
+                      </ul>
+                    </span>
+                  </div>
                 </td>
               </tr>
               <tr class="collapse" id="rules-line-{{ group.contract_line.pk }}">
@@ -652,13 +671,15 @@
                       </div>
                     </td>
                     <td class="text-end text-nowrap noprint">
-                      {% if row.batch.is_billable %}
-                        <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_review' pk=object.pk %}" title="核对并生成账单">去出账</a>
-                      {% elif row.batch.status == 'pending_date' and row.rule %}
-                        <a class="btn btn-sm btn-outline-warning" href="{% url 'plugins:netbox_contract:revenuebillingrule_edit' pk=row.rule.pk %}?return_url={{ request.path }}%23contract-chain" title="补全规则日期">补全日期</a>
-                      {% else %}
-                        <span class="text-muted">—</span>
-                      {% endif %}
+                      <div class="d-inline-flex align-items-center gap-1">
+                        {% if row.batch.is_billable %}
+                          <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_review' pk=object.pk %}" title="核对并生成账单" aria-label="核对并生成账单"><i class="mdi mdi-calculator" aria-hidden="true"></i></a>
+                        {% elif row.batch.status == 'pending_date' and row.rule %}
+                          <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuebillingrule_edit' pk=row.rule.pk %}?return_url={{ request.path }}%23contract-chain" title="补全规则日期" aria-label="补全规则日期"><i class="mdi mdi-calendar-edit" aria-hidden="true"></i></a>
+                        {% else %}
+                          <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="未到出账条件" aria-label="未到出账条件"><i class="mdi mdi-calculator" aria-hidden="true"></i></button>
+                        {% endif %}
+                      </div>
                     </td>
                   </tr>
                 {% else %}
@@ -687,11 +708,11 @@
                     </td>
                     <td>
                       <a href="{{ row.bill_url }}" title="{{ row.bill.bill_code }}">{{ row.bill.bill_code }}</a>
-                      <div>
-                        {% revenue_status_badge row.bill 'coordination_status' %}
-                        {% if row.expected_pay_date %}<span class="revenue-subtle ms-1">预计: {{ row.expected_pay_date|date:"m-d" }}</span>{% endif %}
-                      </div>
-                      {% if row.due_date %}<div class="revenue-subtle">到期: {{ row.due_date|date:"Y-m-d" }}</div>{% endif %}
+                      {% if row.due_date or row.expected_pay_date %}
+                        <div class="revenue-subtle">
+                          {% if row.due_date %}到期: {{ row.due_date|date:"Y-m-d" }}{% endif %}{% if row.due_date and row.expected_pay_date %} · {% endif %}{% if row.expected_pay_date %}预计: {{ row.expected_pay_date|date:"m-d" }}{% endif %}
+                        </div>
+                      {% endif %}
                     </td>
                     <td>{% revenue_color_badge row.detail_status_label row.risk_level %}</td>
                     <td>
@@ -702,7 +723,10 @@
                           <div class="rev-money-bar-track" title="应收净额 {{ row.net_amount }}">
                             <div class="rev-money-bar-fill tone-{{ row.receivable_bar_tone }}" style="width:100%"></div>
                           </div>
-                          <span class="rev-money-bar-meta">{% if row.is_confirmed %}已确认{% else %}{{ row.bill.get_confirm_status_display }}{% endif %}</span>
+                          <span class="rev-money-bar-meta">
+                            <span>{% if row.is_confirmed %}已确认{% else %}{{ row.bill.get_confirm_status_display }}{% endif %}</span>
+                            {% revenue_status_badge row.bill 'coordination_status' %}
+                          </span>
                         </div>
                         <div class="rev-money-bar-row">
                           <span class="rev-money-bar-label">开票</span>
@@ -748,11 +772,11 @@
 
   <div class="card rev-tabs-card mb-0">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <ul class="nav nav-tabs card-header-tabs" role="tablist">
+      <ul class="nav nav-bordered" role="tablist">
         <li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#contract-invoice" role="tab">发票台账</a></li>
         <li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#contract-receipt" role="tab">回款流水</a></li>
       </ul>
-      <div class="d-flex align-items-center gap-2 pe-3 noprint">
+      <div class="d-flex align-items-center gap-2 noprint">
         <div class="d-flex gap-2" data-tab-actions="#contract-invoice">
           {% if perms.netbox_contract.add_revenueinvoicemapping %}<a class="btn btn-sm btn-ghost-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?return_url={{ request.get_full_path|urlencode }}%23contract-invoice">
             <i class="mdi mdi-link-variant"></i> 关联已有发票
@@ -796,22 +820,28 @@
                   <td>{{ group.contract_mapped_amount }}</td>
                   <td>{{ group.available_amount }}</td>
                   <td class="text-end text-nowrap noprint">
-                    {% if perms.netbox_contract.add_revenueinvoicemapping and group.available_amount > 0 %}<a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?source={{ group.invoice.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-invoice">继续关联应收</a>{% endif %}
-                    <span class="btn-group dropdown">
-                      <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueinvoice_edit' pk=group.invoice.pk %}?return_url={{ request.path }}%23contract-invoice" title="编辑发票" aria-label="编辑发票">
-                        <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                      </a>
-                      <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                        <span class="visually-hidden">切换下拉菜单</span>
-                      </a>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenueinvoice_delete' pk=group.invoice.pk %}?return_url={{ request.path }}%23contract-invoice">
-                            <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除发票
-                          </a>
-                        </li>
-                      </ul>
-                    </span>
+                    <div class="d-inline-flex align-items-center gap-1">
+                      {% if perms.netbox_contract.add_revenueinvoicemapping and group.available_amount > 0 %}
+                        <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?source={{ group.invoice.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-invoice" title="继续关联应收" aria-label="继续关联应收"><i class="mdi mdi-link-variant-plus" aria-hidden="true"></i></a>
+                      {% else %}
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="继续关联应收不可用：无可用余额或无权限" aria-label="继续关联应收不可用"><i class="mdi mdi-link-variant-plus" aria-hidden="true"></i></button>
+                      {% endif %}
+                      <span class="btn-group dropdown">
+                        <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenueinvoice_edit' pk=group.invoice.pk %}?return_url={{ request.path }}%23contract-invoice" title="编辑发票" aria-label="编辑发票">
+                          <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                        </a>
+                        <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                          <span class="visually-hidden">切换下拉菜单</span>
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                          <li>
+                            <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenueinvoice_delete' pk=group.invoice.pk %}?return_url={{ request.path }}%23contract-invoice">
+                              <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除发票
+                            </a>
+                          </li>
+                        </ul>
+                      </span>
+                    </div>
                   </td>
                 </tr>
               {% empty %}
@@ -846,22 +876,28 @@
                   <td>{{ group.receipt.unallocated_amount }}</td>
                   <td>{{ group.allocation_count }}</td>
                   <td class="text-end text-nowrap noprint">
-                    {% if perms.netbox_contract.add_revenuereceiptallocation and group.receipt.unallocated_amount > 0 %}<a class="btn btn-sm btn-outline-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?source={{ group.receipt.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-receipt">继续分配</a>{% endif %}
-                    <span class="btn-group dropdown">
-                      <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuereceipt_edit' pk=group.receipt.pk %}?return_url={{ request.path }}%23contract-receipt" title="编辑回款" aria-label="编辑回款">
-                        <i class="mdi mdi-pencil" aria-hidden="true"></i>
-                      </a>
-                      <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
-                        <span class="visually-hidden">切换下拉菜单</span>
-                      </a>
-                      <ul class="dropdown-menu dropdown-menu-end">
-                        <li>
-                          <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuereceipt_delete' pk=group.receipt.pk %}?return_url={{ request.path }}%23contract-receipt">
-                            <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除回款
-                          </a>
-                        </li>
-                      </ul>
-                    </span>
+                    <div class="d-inline-flex align-items-center gap-1">
+                      {% if perms.netbox_contract.add_revenuereceiptallocation and group.receipt.unallocated_amount > 0 %}
+                        <a class="btn btn-sm btn-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?source={{ group.receipt.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-receipt" title="继续分配回款" aria-label="继续分配回款"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></a>
+                      {% else %}
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="继续分配回款不可用：无可用余额或无权限" aria-label="继续分配回款不可用"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></button>
+                      {% endif %}
+                      <span class="btn-group dropdown">
+                        <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuereceipt_edit' pk=group.receipt.pk %}?return_url={{ request.path }}%23contract-receipt" title="编辑回款" aria-label="编辑回款">
+                          <i class="mdi mdi-pencil" aria-hidden="true"></i>
+                        </a>
+                        <a class="btn btn-sm btn-warning dropdown-toggle" type="button" data-bs-toggle="dropdown" style="padding-left: 2px" aria-expanded="false">
+                          <span class="visually-hidden">切换下拉菜单</span>
+                        </a>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                          <li>
+                            <a class="dropdown-item text-danger" href="{% url 'plugins:netbox_contract:revenuereceipt_delete' pk=group.receipt.pk %}?return_url={{ request.path }}%23contract-receipt">
+                              <i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> 删除回款
+                            </a>
+                          </li>
+                        </ul>
+                      </span>
+                    </div>
                   </td>
                 </tr>
               {% empty %}

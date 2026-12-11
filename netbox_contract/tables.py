@@ -259,7 +259,7 @@ class InvoiceListTable(NetBoxTable):
                         {% if contract_orders_url %}
                         data-payment-orders-url="{{ contract_orders_url }}?payment={{ record.pk }}"
                         {% endif %}
-                        class="btn btn-sm btn-outline-primary position-relative"
+                        class="btn btn-sm btn-primary position-relative"
                         {% if contract_orders_url %}
                         title="筛选对应工单及故障"
                         aria-label="筛选对应工单及故障"
@@ -280,7 +280,7 @@ class InvoiceListTable(NetBoxTable):
                 <input type="hidden" name="period_start" value="{{ record.period_start|date:'Y-m-d'|default:'' }}">
                 <input type="hidden" name="period_end" value="{{ record.period_end|date:'Y-m-d'|default:'' }}">
                 <input type="hidden" name="amount" value="{{ record.amount|default:0 }}">
-                <button type="submit" class="btn btn-sm btn-outline-primary" title="用印事由">
+                <button type="submit" class="btn btn-sm btn-primary" title="用印事由">
                     <i class="mdi mdi-stamper"></i>
                 </button>
             </form>
@@ -289,7 +289,7 @@ class InvoiceListTable(NetBoxTable):
                 <input type="hidden" name="contract_name" value="{{ record.contracts.all.0.name|default:'' }}">
                 <input type="hidden" name="period_start" value="{{ record.period_start|date:'Y-m-d'|default:'' }}">
                 <input type="hidden" name="period_end" value="{{ record.period_end|date:'Y-m-d'|default:'' }}">
-                <button type="submit" class="btn btn-sm btn-outline-info" title="EIP支付摘要">
+                <button type="submit" class="btn btn-sm btn-info" title="EIP支付摘要">
                     <i class="mdi mdi-file-document"></i>
                 </button>
             </form>

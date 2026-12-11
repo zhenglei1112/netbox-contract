@@ -268,3 +268,15 @@ def test_revenue_contract_template_merges_reconciliation_into_forecast_card():
     assert 'class="rev-money-bars"' in template
     assert 'row.invoice_bar_pct' in template
     assert 'row.receipt_bar_pct' in template
+
+    # NetBox 标准行按钮：可用实心填充，不可用白底灰框
+    actions = (
+        PACKAGE_ROOT / 'templates' / 'netbox_contract' / 'inc' / 'revenue_settlement_actions.html'
+    ).read_text(encoding='utf-8-sig')
+    assert 'btn-outline-primary' not in actions
+    assert 'btn-outline-warning' not in actions
+    assert 'btn-outline-success' not in actions
+    assert 'btn btn-sm btn-primary' in actions
+    assert 'btn btn-sm btn-warning' in actions
+    assert 'btn btn-sm btn-success' in actions
+    assert 'btn btn-sm btn-outline-secondary" disabled' in actions

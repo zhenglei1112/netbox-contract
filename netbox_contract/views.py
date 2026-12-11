@@ -1945,8 +1945,7 @@ def _build_revenue_contract_event_detail(chain_rows, params, *, forecast_batches
     }
 
     future_forecast_count = sum(1 for row in rows if row.get('is_future_forecast'))
-    is_periodic_contract = getattr(contract, 'contract_type', '') in ('recurring', 'hybrid')
-    default_include_future = not (is_periodic_contract and future_forecast_count > 0)
+    default_include_future = False
     raw_include_future = (params.get('event_include_future') or '').strip().lower()
     if raw_include_future in ('1', 'true', 'yes', 'on'):
         include_future = True

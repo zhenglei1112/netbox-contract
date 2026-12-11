@@ -128,16 +128,28 @@ class RevenueContractEventDetailTests(SimpleTestCase):
         self.assertEqual(shown['totals']['forecast'], Decimal('500'))
         self.assertEqual(QueryDict(shown['query_string'])['event_include_future'], '1')
 
-        # 阶段性合同默认显示未来预测
+        # 阶段性合同同样默认隐藏未来预测，开启开关后显示
         stage_default = views._build_revenue_contract_event_detail(
             self.rows,
             QueryDict(''),
             forecast_batches=[future_batch],
             contract=milestone_contract,
         )
-        self.assertTrue(stage_default['include_future'])
-        self.assertEqual(stage_default['filtered_count'], 3)
-        self.assertEqual(stage_default['totals']['forecast'], Decimal('500'))
+        self.assertFalse(stage_default['include_future'])
+        self.assertEqual(stage_default['hidden_future_count'], 1)
+        self.assertEqual(stage_default['filtered_count'], 2)
+        self.assertEqual(stage_default['totals']['forecast'], Decimal('0'))
+
+        stage_shown = views._build_revenue_contract_event_detail(
+            self.rows,
+            QueryDict('event_include_future=1'),
+            forecast_batches=[future_batch],
+            contract=milestone_contract,
+        )
+        self.assertTrue(stage_shown['include_future'])
+        self.assertEqual(stage_shown['hidden_future_count'], 0)
+        self.assertEqual(stage_shown['filtered_count'], 3)
+        self.assertEqual(stage_shown['totals']['forecast'], Decimal('500'))
 
     def test_contract_event_export_has_dedicated_permission_protected_route(self):
         url = reverse(

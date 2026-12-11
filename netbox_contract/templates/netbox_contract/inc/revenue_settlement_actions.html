@@ -1,16 +1,16 @@
-{% if show_chain %}<button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="offcanvas" data-bs-target="#{{ row.event_dom_id }}" aria-controls="{{ row.event_dom_id }}" title="查看链路" aria-label="查看链路"><i class="mdi mdi-link-variant" aria-hidden="true"></i></button>{% endif %}
+{% if show_chain %}<button type="button" class="btn btn-sm btn-primary" data-bs-toggle="offcanvas" data-bs-target="#{{ row.event_dom_id }}" aria-controls="{{ row.event_dom_id }}" title="查看链路" aria-label="查看链路"><i class="mdi mdi-link-variant" aria-hidden="true"></i></button>{% endif %}
 {% if perms.netbox_contract.change_revenuereceivablebill and row.bill.confirm_status != 'canceled' %}
-  <a class="btn btn-sm btn-outline-warning" href="{% url 'plugins:netbox_contract:revenuereceivablebill_edit' pk=row.bill.pk %}?return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="修改账单" aria-label="修改账单"><i class="mdi mdi-pencil" aria-hidden="true"></i></a>
+  <a class="btn btn-sm btn-warning" href="{% url 'plugins:netbox_contract:revenuereceivablebill_edit' pk=row.bill.pk %}?return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="修改账单" aria-label="修改账单"><i class="mdi mdi-pencil" aria-hidden="true"></i></a>
 {% else %}
-  <button type="button" class="btn btn-sm btn-outline-warning" disabled title="修改账单不可用：账单已作废或无修改权限" aria-label="修改账单不可用"><i class="mdi mdi-pencil" aria-hidden="true"></i></button>
+  <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="修改账单不可用：账单已作废或无修改权限" aria-label="修改账单不可用"><i class="mdi mdi-pencil" aria-hidden="true"></i></button>
 {% endif %}
 {% if row.line.status == 'active' and row.bill.confirm_status == 'confirmed' and row.uninvoiced_amount > 0 and perms.netbox_contract.add_revenueinvoicemapping and perms.netbox_contract.view_revenuereceivableline and perms.netbox_contract.view_revenuereceivablebill %}
-  <a class="btn btn-sm btn-outline-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="关联发票" aria-label="关联发票"><i class="mdi mdi-file-document-plus-outline" aria-hidden="true"></i></a>
+  <a class="btn btn-sm btn-primary" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='invoice' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="关联发票" aria-label="关联发票"><i class="mdi mdi-file-document-plus-outline" aria-hidden="true"></i></a>
 {% else %}
-  <button type="button" class="btn btn-sm btn-outline-primary" disabled title="关联发票不可用：需有效且已确认的应收、剩余额度及相应权限" aria-label="关联发票不可用"><i class="mdi mdi-file-document-plus-outline" aria-hidden="true"></i></button>
+  <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="关联发票不可用：需有效且已确认的应收、剩余额度及相应权限" aria-label="关联发票不可用"><i class="mdi mdi-file-document-plus-outline" aria-hidden="true"></i></button>
 {% endif %}
 {% if row.line.status == 'active' and row.bill.confirm_status == 'confirmed' and row.unreceived_amount > 0 and perms.netbox_contract.add_revenuereceiptallocation and perms.netbox_contract.view_revenuereceivableline and perms.netbox_contract.view_revenuereceivablebill %}
-  <a class="btn btn-sm btn-outline-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="关联回款" aria-label="关联回款"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></a>
+  <a class="btn btn-sm btn-success" href="{% url 'plugins:netbox_contract:revenuecontract_settlement' pk=object.pk kind='receipt' %}?line={{ row.line.pk }}&return_url={{ request.get_full_path|urlencode }}%23contract-chain" title="关联回款" aria-label="关联回款"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></a>
 {% else %}
-  <button type="button" class="btn btn-sm btn-outline-success" disabled title="关联回款不可用：需有效且已确认的应收、未回款余额及相应权限" aria-label="关联回款不可用"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></button>
+  <button type="button" class="btn btn-sm btn-outline-secondary" disabled title="关联回款不可用：需有效且已确认的应收、未回款余额及相应权限" aria-label="关联回款不可用"><i class="mdi mdi-cash-plus" aria-hidden="true"></i></button>
 {% endif %}

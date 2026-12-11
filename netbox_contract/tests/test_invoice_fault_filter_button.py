@@ -14,7 +14,7 @@ class InvoiceFaultFilterButtonTestCase(unittest.TestCase):
 
         self.assertLess(filter_button, seal_reason_button)
         self.assertIn('class="mdi mdi-filter-outline"', source)
-        self.assertIn('btn btn-sm btn-outline-primary position-relative', source)
+        self.assertIn('btn btn-sm btn-primary position-relative', source)
 
     def test_filter_button_uses_lightweight_fragment_endpoint(self):
         source = TABLES_PATH.read_text(encoding="utf-8-sig")
